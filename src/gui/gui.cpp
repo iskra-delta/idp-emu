@@ -1586,7 +1586,7 @@ bool gui::process_events(partner &emu, bool &paused, dbg_action &action)
     const int raster_height = std::max(1, display_.content_height());
     // The GDP monitor includes the text overscan surrounding its centered
     // 1024x512 EF9367 graphics plane. Alto calibrates its serial mouse to
-    // that graphics plane, not to the complete 1056x624 monitor raster.
+    // that graphics plane, not to the complete 1080x624 monitor raster.
     const int mouse_width = gdp_keyboard_model
         ? std::min(1024, raster_width) : raster_width;
     const int mouse_height = gdp_keyboard_model

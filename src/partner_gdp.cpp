@@ -80,9 +80,11 @@ static inline uint8_t avdc_dots_per_character(uint8_t pio_b) {
 }
 
 static inline uint32_t avdc_dot_clock_hz(uint8_t pio_b) {
-    /* GDP schematic: CA7 selects the 18 MHz (80-column) or 24 MHz
-       (132-column) DCLK path feeding the SCB2675. */
-    return (pio_b & 0x80u) ? 24000000u : 18000000u;
+    /* Port 32h (PIO B) bit 7 is the "24 / 16 MHz text video clock" (Partner
+       user manual, Appendix D): 16 MHz for 80 columns, 24 MHz for 132.  With
+       the firmware's AVDC timing both give a 63 us line and a 50 Hz frame
+       (Appendix A): 112 x 9 dots at 16 MHz, 190 x 8 dots at 24 MHz. */
+    return (pio_b & 0x80u) ? 24000000u : 16000000u;
 }
 
 static inline bool gdp_trace_enabled() {
@@ -368,16 +370,23 @@ void partner_gdp::render_to(display &disp)
         (raw_serial_.find("CP/M V3.0 Loader") != std::string::npos);
 
     // 1) GDP boot plane (EF9367):
-    // Partner GDP composes graphics in a 1056x624 visible raster where the
-    // 1024x512 EF plane is centered. Map that "full raster" into our display.
-    constexpr int FULL_W = 1056;
+    // Partner GDP composes graphics in a 1080x624 visible raster where the
+    // 1024x512 EF plane is centered.  The width is the 80-column text line
+    // (80 x 9 dots at 16 MHz = 1080 periods of 24 MHz).  Map that "full
+    // raster" into our display.
+    constexpr int FULL_W = 1080;
     constexpr int FULL_H = 624;
     constexpr int GFX_W = 1024;
     constexpr int GFX_H = 512;
-    constexpr int GFX_OFF_X = (FULL_W - GFX_W) / 2; // 16
+    constexpr int GFX_OFF_X = (FULL_W - GFX_W) / 2; // 28
     constexpr int GFX_OFF_Y = (FULL_H - GFX_H) / 2; // 56
 
     const uint8_t text_ctl = Z80PIO_GET_PB(gdp_video_pio_pins_);
+    /* Port 32h (GDP PIO B) bit 0 is "dot stretch" (Partner user manual,
+       Appendix D).  It widens every lit dot by
+       one dot on all scan lines; the firmware sets it for 80 columns (65h)
+       and clears it for 132 columns (C4h). */
+    const bool text_dot_stretch = (text_ctl & 0x01u) != 0;
     const bool text_cursor_mode = (text_ctl & 0x02u) != 0;
     /* SCB2675 M/C is active high for monochrome operation. */
     const bool text_color_mode = (text_ctl & 0x04u) == 0;
@@ -435,10 +444,10 @@ void partner_gdp::render_to(display &disp)
     }
 
     // 2) AVDC text plane:
-    // Partner AVDC text is logically 1056x312 (132x26 chars at 8x12).
-    // The monitor shows AVDC scanlines doubled vertically, so the effective
-    // physical text raster becomes 1056x624 without horizontally stretching
-    // the character cells.
+    // Partner AVDC text is 26 rows of 12 scan lines, shown doubled
+    // vertically (624 lines).  Horizontally each mode keeps its own dot
+    // clock: 80 columns span 1080 and 132 columns 1056 of the 1080-pixel
+    // raster, both centered, without stretching the character cells.
     // IR4/IR5 determine the logical rows and columns.  CA7 does not cap the
     // character count: it changes DCLK, so a mismatched mode is physically
     // wider/narrower and is clipped by the raster just like the real board.
@@ -531,9 +540,9 @@ void partner_gdp::render_to(display &disp)
     const int avdc_char_w = std::clamp(text_dots_per_char, 7, 10);
     const int avdc_char_h_logical = AVDC_CELL_H_LOGICAL;
     const int avdc_char_h = avdc_char_h_logical * AVDC_CELL_Y_SCALE;
-    // Use 24 MHz dot periods as the common 1056-pixel raster coordinate.
-    // Thus 132x8 at 24 MHz occupies 1056 pixels, while the ROM's 80x9 at
-    // 18 MHz occupies 960 pixels and is centered rather than stretched.
+    // Use 24 MHz dot periods as the common raster coordinate.  Thus 132x8
+    // at 24 MHz occupies 1056 pixels and the ROM's 80x9 at 16 MHz occupies
+    // 1080 pixels (1.5 pixels per dot); both are centered.
     const double avdc_clock_scale = 24000000.0 / (double)text_dot_clock;
     const int avdc_active_raster_w = std::max(
         1, (int)std::lround((double)(avdc_cols * avdc_char_w) * avdc_clock_scale));
@@ -609,7 +618,7 @@ void partner_gdp::render_to(display &disp)
         const double fx1 = avdc_x_off + (double)(ax + 1) * avdc_clock_scale;
         /* Quantize both ends with the same rule so consecutive DCLK spans
            share one boundary without overlapping.  In the 80-column mode
-           each 18 MHz dot occupies 4/3 of a 24 MHz framebuffer pixel.  Using
+           each 16 MHz dot occupies 3/2 of a 24 MHz framebuffer pixel.  Using
            floor for the left edge and ceil for the right edge made adjacent
            dots write the boundary pixel twice: additive text became falsely
            bright/indexed, while reverse-video cursor pixels were inverted
@@ -669,8 +678,7 @@ void partner_gdp::render_to(display &disp)
         avdc_previous_serial_dot[state_index] =
             base[(size_t)(dot_count - 1)] ? 1u : 0u;
     };
-    const auto draw_avdc_cell = [&](int col, int row, uint16_t off,
-                                    uint16_t scanline_base) {
+    const auto draw_avdc_cell = [&](int col, int row, uint16_t off) {
         const uint8_t row_double_mode =
             (row >= 0 && row < (int)chosen_row_double_modes.size())
                 ? (uint8_t)(chosen_row_double_modes[(size_t)row] & 0x03u)
@@ -736,11 +744,11 @@ void partner_gdp::render_to(display &disp)
             mono_bg = bg_base;
         }
         const bool has_visible_bg = indexed_text_output ? (bg_idx != 0u) : (mono_bg > 0);
-        const bool text_scanline_dot_stretch = !avdc_.gfx_enabled &&
-            (avdc_.attr_vram[scanline_base] & 0x08u) != 0u;
+        /* A blank cell can be skipped only without dot stretch: with it, a
+           dot lit at the end of the previous cell carries into this one. */
         if (!avdc_.gfx_enabled && ch <= 0x20u && !attr_underline &&
             !attr_special && !attr_reverse_mono && !has_visible_bg &&
-            !text_scanline_dot_stretch) {
+            !text_dot_stretch) {
             return;
         }
         for (int ly = 0; ly < avdc_char_h_logical; ly++) {
@@ -777,11 +785,14 @@ void partner_gdp::render_to(display &disp)
                      RAM bit 0 is the leftmost dot, bit 7 the rightmost;
                    - in nine-dot mode the ninth column repeats the first
                      (leftmost) dot, i.e. bit 0;
-                   - every lit dot is stretched one dot to the right, for
-                     UDGs only, and this cannot be switched off.
+                   - every lit dot is stretched one dot to the right, and
+                     this cannot be switched off.
                    Examples: 00010001 shows as 11001100 with eight dots and
-                   110011001 with nine.  The stretch is kept inside the
-                   cell; whether it carries into the next cell is unknown. */
+                   110011001 with nine.  The stretch is applied here, inside
+                   the cell, and replaces the port 32h dot stretch for UDG
+                   cells, so a UDG is stretched exactly once whatever that
+                   bit says.  Whether a UDG stretch carries into the next
+                   cell is unknown; the emulator keeps it inside the cell. */
                 std::array<bool, 10> source_dots{};
                 for (int px = 0; px < 8; px++) {
                     source_dots[(size_t)px] = ((src >> px) & 1u) != 0u;
@@ -796,29 +807,18 @@ void partner_gdp::render_to(display &disp)
                 const int gry = map_scan_to_glyph_row(glyph_scan);
                 if (gry >= 0 && gry < AVDC_GLYPH_ROWS) {
                     const uint8_t bits = avdc_.glyph_rom[ch][gry];
+                    /* A ROM glyph has eight dots.  In nine- and ten-dot
+                       modes the remaining columns are blank, as on the real
+                       machine; with dot stretch the eighth dot still
+                       extends into the ninth. */
                     for (int px = 0; px < 8; px++) {
                         row_dots[px] = (bits & (uint8_t)(0x80u >> px)) != 0;
                     }
-                    for (int px = 8; px < std::min(avdc_char_w, (int)row_dots.size()); px++) {
-                        row_dots[px] = row_dots[7];
-                    }
                 }
             }
-            /* The Partner connects ATTD3 to the CMAC DOTS pin.  DOTS is
-               sampled once, on the falling edge of BLANK, and therefore
-               applies to the entire following scan line rather than to the
-               individual character whose attribute is being rendered.  At
-               that boundary the AVDC sequencer has selected the first fetch
-               address of the scan line. */
-            const int field_scan = avdc_.interlace_enabled
-                ? (scan >> 1) : scan;
-            const uint16_t dot_control_addr = avdc_.gfx_enabled
-                ? wrap_display_addr(scanline_base,
-                    (uint32_t)field_scan * (uint32_t)avdc_stride)
-                : scanline_base;
-            const bool scanline_dot_stretch =
-                (avdc_.attr_vram[dot_control_addr] & 0x08u) != 0u;
-            apply_dot_stretch(row_dots, scanline_dot_stretch, row, ly);
+            const bool udg_cell = !avdc_.gfx_enabled && attr_special;
+            apply_dot_stretch(row_dots, text_dot_stretch && !udg_cell,
+                              row, ly);
             const bool underline_row = attr_underline &&
                 (avdc_output_line_address(scan) == avdc_underline_scan);
             for (int px = 0; px < draw_char_w; px++) {
@@ -905,9 +905,6 @@ void partner_gdp::render_to(display &disp)
                 const uint8_t bits = avdc_.glyph_rom[ch][gry];
                 for (int px = 0; px < 8; px++) {
                     row_dots[px] = (bits & (uint8_t)(0x80u >> px)) != 0;
-                }
-                for (int px = 8; px < std::min(avdc_char_w, (int)row_dots.size()); px++) {
-                    row_dots[px] = row_dots[7];
                 }
             }
             apply_dot_stretch(row_dots, false, row, ly);
@@ -1164,8 +1161,7 @@ void partner_gdp::render_to(display &disp)
             for (int row = 0; row < avdc_rows; row++) {
                 for (int col = 0; col < avdc_cols; col++) {
                     const uint16_t off = avdc_char_addr(chosen_line_bases, row, col);
-                    draw_avdc_cell(col, row, off,
-                                   chosen_line_bases[(size_t)row]);
+                    draw_avdc_cell(col, row, off);
                 }
             }
         }

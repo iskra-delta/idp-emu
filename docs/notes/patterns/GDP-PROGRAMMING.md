@@ -112,12 +112,14 @@ define emulation rules that match ROM behavior.
 - Clearing one plane does not imply clearing the other.
 - Pixel intensity is additive in composition terms; a pixel driven by both AVDC
   and GDP appears brighter than a pixel driven by only one plane.
-- The emulator composes both planes in a `1056x624` monitor canvas. This is a
-  render-space convention, not a fixed AVDC register geometry. The observed
-  132-column runtime mode uses 132 characters by 8 dots; the ROM's
+- The emulator composes both planes in a `1080x624` monitor canvas. This is a
+  render-space convention, not a fixed AVDC register geometry. The 80-column
+  mode uses 80 characters by 9 dots at 16 MHz (1080 canvas pixels); the
+  132-column runtime mode uses 132 characters by 8 dots at 24 MHz (1056
+  pixels, centered); the ROM's
   `IR0=0xD0` selects 11 AVDC scan lines per active character row.
 - The GDP raster is smaller (`1024x512`) and is centered inside the full
-  `1056x624` monitor raster.
+  `1080x624` monitor raster, at x = 28.
 
 ## ToDo
 

@@ -20,10 +20,15 @@ GDP-board PIO and display controllers are configured to produce valid video.
 - These rates are in the **525-line/60 Hz** timing family, not 625-line PAL.
   The emulator's 624-line composition canvas must not be used as the physical
   monitor scan total.
+- The AVDC text timing matches this line rate: with the 16 MHz 80-column dot
+  clock (user manual, Appendix D) a line is 112 x 9 dots = 63 us (15.9 kHz),
+  and 132 columns give 63.3 us. The frame is about 51 Hz (the manual,
+  Appendix A, gives 50 Hz). An earlier 18 MHz assumption would have given a
+  17.9 kHz line.
 
 Do not infer AVDC timing from the output canvas. The ROM's `IR4 = 0x99`
 decodes to 26 active rows and `IR0 = 0xD0` decodes to 11 scan lines per
-character row. The `1056x624` framebuffer is the emulator's common monitor
+character row. The `1080x624` framebuffer is the emulator's common monitor
 composition space, not a literal decode of those two registers.
 
 ### BIOS Code Analysis – PIO and Display Setup
@@ -39,7 +44,8 @@ Key observations from ROM and emulator tracing:
 
 ### Display Composition Model (Validated)
 
-- Full visible raster: **1056 x 624**
+- Full visible raster: **1080 x 624** (the 80-column text line, 80 x 9 dots at
+  16 MHz, is 1080 periods of 24 MHz; 132 columns take 1056 and are centered)
 - GDP graphics plane (EF9367): **1024 x 512**, centered in the full raster.
 - AVDC text plane (SCN2674): logical **132 x 26** characters in the full raster space
   (8 x 12 character cells for geometry/composition).
@@ -62,12 +68,15 @@ Key observations from ROM and emulator tracing:
 - No synthetic cursor should be shown before AVDC enables cursor via command flow.
 - AVDC should be driven by its command and buffer protocol (char/attr latches and delayed commands), not by direct terminal text assumptions.
 - GDP PIO Port B is also part of raster timing:
-  - bit 7 selects the 18 MHz or 24 MHz SCB2675 dot-clock path;
+  - bit 7 selects the 16 MHz or 24 MHz SCB2675 dot-clock path (user manual,
+    Appendix D: "24 / 16 MHz text video clock");
   - bits 6:5 drive `C1:C0`, selecting 10, 7, 8, or 9 dots/character;
-  - CCLK is the selected dot clock divided by that character width.
+  - CCLK is the selected dot clock divided by that character width;
+  - bit 0 is dot stretch for the whole screen (user manual, Appendix D); the
+    firmware sets it for 80 columns (`65h`) and clears it for 132 (`C4h`).
 - Attribute bit 2 selects the 128-by-16 user-defined character RAM. Attribute
-  bit 3 drives scan-line-latched CMAC dot stretch; it is not a PIO bit and is
-  not a per-character effect.
+  bit 3 is "protect" and does not affect the display. (An earlier schematic
+  reading had attribute bit 3 driving dot stretch; the manual supersedes it.)
 
 The complete port map, clock equations, and command-cycle cases are in
 [GDP-AVDC-CMAC-TIMING.md](GDP-AVDC-CMAC-TIMING.md).

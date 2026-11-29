@@ -40,9 +40,11 @@ team Slack (channel `idp-udg-spec`, 2021-10-26, with the bit tests of
 
 1. The byte is mirrored. Bit 0 is the leftmost dot and bit 7 the rightmost
    (the character ROM shows bit 7 leftmost).
-2. Every lit dot is stretched one dot to the right. This applies to UDGs only
-   and cannot be turned off. The first eight dots are therefore
-   `reverse(x | x << 1)`.
+2. Every lit dot is stretched one dot to the right, and this cannot be turned
+   off. The first eight dots are therefore `reverse(x | x << 1)`. This is
+   most likely the screen-wide dot stretch of port 32h bit 0 (user manual,
+   Appendix D), which the firmware always sets for 80 columns; on a UDG it
+   applies whatever that bit says, and only once.
 3. In nine-dot mode (normally 80 columns) the ninth column repeats the first,
    leftmost dot (bit 0). In 132-column mode (eight dots) there is no ninth
    column.
@@ -72,14 +74,15 @@ first truck tile, for example, has the art rows `..XX`, `..X.` and `.XXX` and
 the bytes `50h`, `10h` and `54h`. If you draw glyphs MSB-first, as for most
 other systems, reverse the bits of every byte before writing it.
 
-Not yet known: whether the stretch of the last dot in a cell carries into the
-first dot of the next cell. The emulator keeps the stretch inside the cell.
-The board-level cause of the mirroring, the stretch and the bit-0 repeat is
-not established either.
+Not yet known: whether the stretch of the last dot in a UDG cell carries into
+the first dot of the next cell. The emulator keeps the UDG stretch inside the
+cell. The board-level cause of the mirroring and the bit-0 repeat is not
+established either.
 
-Attribute bit 3 (`08h`) is not another UDG-select bit. It drives the CMAC
-`DOTS` input, which is sampled for a complete scan line and stretches dots
-across that line.
+Attribute bit 3 (`08h`) is not another UDG-select bit. The user manual
+(Appendix D) calls it "protect"; it does not affect the display. Dot stretch
+for ROM characters is port 32h bit 0. (An earlier note had attribute bit 3
+driving the CMAC `DOTS` input; the manual supersedes it.)
 
 ## Ports and commands
 

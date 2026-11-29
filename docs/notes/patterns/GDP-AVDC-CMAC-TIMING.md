@@ -79,32 +79,44 @@ For the Partner's SCB2675B:
 | `10` | 8 | 4/4 |
 | `11` | 9 | 4/5 |
 
-PIO B bit 7 selects `DCLK`: zero selects 18 MHz and one selects 24 MHz.
+PIO B bit 7 selects `DCLK`: zero selects 16 MHz and one selects 24 MHz
+(Partner user manual, Appendix D, port 32h bit 7: "24 / 16 MHz text video
+clock").
+The firmware's AVDC timing confirms it: 80 columns use 112 character times of
+9 dots per line, which at 16 MHz is 63 us, the same as the 132-column line
+(190 x 8 dots at 24 MHz = 63.3 us); about 309 lines then give the 50 Hz frame
+of Appendix A. An earlier schematic reading gave 18 MHz (a 56 us line and a
+58 Hz frame); the manual supersedes it.
 The emulator advances both DCLK and CCLK with fractional accumulators relative
 to the 4 MHz master tick. PIO writes change the live clock; they are not merely
 renderer width hints.
 
-The complete PIO-B wiring visible on Partner schematic sheets 10 and 14 is:
+The PIO-B bits (port 32h), per the user manual, Appendix D, with the board
+nets from Partner schematic sheets 10 and 14:
 
-| PIO B bit | Board net | CMAC/clock destination |
+| PIO B bit | Board net | Function |
 | ---: | --- | --- |
-| 0 | `CA0` | no CMAC or DCLK connection shown; not consumed by the emulator |
+| 0 | `CA0` | dot stretch (CMAC `DOTS`) |
 | 1 | `CA1` | CMAC `CMODE` cursor-mode input |
 | 2 | `CA2` | CMAC `M/C` color/monochrome select |
 | 3 | `CA3` | CMAC `ABLUEF/ABLANK` |
 | 4 | `CA4` | CMAC `AGREENF/BKGND` |
 | 5 | `CA5` | CMAC `C0` divider input |
 | 6 | `CA6` | CMAC `C1` divider input |
-| 7 | `CA7` | 18/24 MHz DCLK multiplexer select |
+| 7 | `CA7` | 16/24 MHz DCLK multiplexer select |
 
-This is why `ATTD3`, not PIO B bit 0, controls dot stretch. The other
+Dot stretch is therefore a screen-wide setting from PIO B bit 0. An earlier
+schematic reading had attribute bit 3 (`ATTD3`) driving `DOTS` and `CA0`
+unconnected; the manual says attribute bit 3 is "protect", which does not
+affect the display, and the firmware sets PIO B bit 0 for 80 columns (`65h`;
+the boot ROM writes `6Dh`) and clears it for 132 columns (`C4h`). The
 per-character CMAC attributes come from the attribute RAM.
 
 Typical useful combinations are:
 
 | Use | PB7 | `C1:C0` | DCLK | CCLK | Active-dot width |
 | --- | ---: | --- | ---: | ---: | ---: |
-| 80-column | 0 | `11` | 18 MHz | 2 MHz | 80 x 9 = 720 dots, represented as 960 24-MHz raster periods |
+| 80-column | 0 | `11` | 16 MHz | 1.78 MHz | 80 x 9 = 720 dots, represented as 1080 24-MHz raster periods |
 | 132-column | 1 | `10` | 24 MHz | 3 MHz | 132 x 8 = 1056 dots |
 
 The first row is a common ROM configuration, not a restriction: all four
@@ -614,37 +626,44 @@ UDG dots differ from ROM dots. Measured on a real Partner (team Slack,
 - UDG bytes are mirrored: RAM bit 0 is the leftmost dot and bit 7 the
   rightmost, while ROM bytes show bit 7 leftmost.
 - Every lit UDG dot is stretched one dot to the right (`reverse(x | x << 1)`
-  for the first eight dots). This is UDG-only, cannot be turned off, and is
-  separate from the `ATTD3`/`DOTS` stretch described below.
+  for the first eight dots), and this cannot be turned off. It is most likely
+  the same dot stretch as PIO B bit 0, which the firmware always sets for 80
+  columns; the emulator applies it to UDG cells regardless of that bit and
+  never stretches a UDG twice.
 - With a nine-dot divider the ninth UDG column repeats bit 0, the leftmost
   dot.
 
-Do not apply any of this to fixed character-ROM data. The board-level cause
-is not established, and whether the UDG stretch carries into the next cell
-is unknown (the emulator keeps it inside the cell).
+Do not apply the mirroring or the forced stretch to fixed character-ROM
+data; ROM characters are stretched only while PIO B bit 0 is set. Whether the
+UDG stretch carries into the next cell is unknown (the emulator keeps it
+inside the cell).
 
-Schematic sheet 10/14 wires the CMAC D8 input directly to D7, so for ROM
-characters the ninth displayed column repeats the eighth. The repeat only
-appears with a nine-dot character divider (normally 80 columns); the
-132-column mode uses eight dots and does not shift D8.
+A ROM character has eight dots. With a nine- or ten-dot divider (normally 80
+columns) the remaining columns are blank, as observed on the real machine;
+with dot stretch on, the eighth dot extends into the ninth column only. An
+earlier reading of schematic sheet 10/14 had the CMAC D8 input tied to D7, so
+that the ninth column would repeat the eighth; with dot stretch that made the
+last column look three dots wide, which the real machine does not show.
 
-The 80-column mode's 720 serialized dots occupy 960 periods of the common
-24 MHz framebuffer raster. Because the resulting 4:3 ratio is fractional, the
+The 80-column mode's 720 serialized dots occupy 1080 periods of the common
+24 MHz framebuffer raster, which is why the emulator's framebuffer is 1080
+pixels wide (132 columns take 1056 of them and are centered at x = 12; the
+1024-pixel EF9367 plane is centered at x = 28). Because the resulting 3:2
+ratio is fractional, the
 renderer preserves each dot's pixel coverage instead of rounding each edge to
 an integer. Otherwise identical isolated dots alternate between one and two
 full framebuffer pixels according to horizontal phase (most visibly at the
 single-dot apex of the built-in `A`). Adjacent dots accumulate at their shared
-destination pixel, preserving both uniform intensity and the total 960-pixel
+destination pixel, preserving both uniform intensity and the total 1080-pixel
 active width.
 
 See [`AVDC-UDG.md`](AVDC-UDG.md) for the complete programming sequence and a
 runnable Z80 CP/M example.
 
-Attribute-data bit 3 (`ATTD3`) drives CMAC `DOTS`; PIO B bit 0 does not. DOTS
-is sampled at the falling edge of BLANK and controls the entire following scan
-line. The frame-snapshot renderer therefore uses the first fetch address of a
-scan line as the sampled attribute source. Treating it as a per-character
-attribute produces impossible mid-line changes.
+PIO B bit 0 (port 32h, "dot stretch" in the user manual, Appendix D) drives
+CMAC `DOTS`. It applies to every scan line until the bit changes. Attribute
+bit 3 is "protect" and does not affect the display (an earlier schematic
+reading had it driving `DOTS`).
 
 Dot stretch appends one extra on-dot after each individual dot or contiguous
 run. It does not double every set pixel and it does not change CCLK or the
@@ -653,6 +672,9 @@ number of displayed character positions. It is distinct from:
 - `C1:C0`, which sets the number of dot periods per character and CCLK;
 - `DOTM/ADOTM`, which divides dot shifting for dot-width modulation;
 - double width, which causes the CMAC to ignore the following character fetch.
+
+The CMAC shift register runs continuously, so a dot lit in the last column of
+a cell extends into the first dot period of the next cell.
 
 ## Regression Coverage
 
@@ -664,8 +686,10 @@ number of displayed character positions. It is distinct from:
   bus slots, raster sync, CMAC divider ratios, interlace, and interface latches.
 - `test_partner_gdp_memacc`: exact 80/132-column `idp-games` init strings,
   DADD13/LL restriction-latch timing, repeated READY inside one safe access
-  span, PIO programming, 18/24 MHz and character-width controls, UDG wiring,
-  scan-line-wide dot stretch, page selection, XOR, and scroll interaction.
+  span, PIO programming, 16/24 MHz and character-width controls and the
+  resulting 51 Hz field, UDG wiring, PIO B bit 0 dot stretch (and attribute
+  bit 3 having no effect), the 1080-pixel raster, page selection, XOR, and
+  scroll interaction.
 
 When changing timing, test both raw chip-clock counts and their board-level
 conversion. A visually plausible screenshot is not sufficient evidence that
