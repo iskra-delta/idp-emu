@@ -756,18 +756,27 @@ void partner_gdp::render_to(display &disp)
                 const int row16 = map_scan_to_user_row16(glyph_scan);
                 const uint16_t user_addr = (uint16_t)((AVDC_UDG_BASE + ((uint16_t)(ch & 0x7Fu) * 16u) + (uint16_t)row16) & 0x3FFFu);
                 const uint8_t src = avdc_.vram[user_addr];
-                // The character RAM data lines reach the CMAC in reverse
-                // order, so a UDG byte is mirrored relative to the fixed
-                // character ROM: RAM bit 0 is the leftmost dot and bit 7 the
-                // rightmost (Partner-tested idp-games Frogger art confirms
-                // this).  CMAC D8 is tied to D7, which carries RAM bit 7, so
-                // in nine-dot mode the ninth column repeats the rightmost
-                // dot, exactly as for ROM characters.
+                /* Hardware-tested Partner UDG behaviour (team Slack,
+                   idp-udg-spec, 2021-10-26):
+                   - a UDG byte is mirrored relative to the character ROM:
+                     RAM bit 0 is the leftmost dot, bit 7 the rightmost;
+                   - in nine-dot mode the ninth column repeats the first
+                     (leftmost) dot, i.e. bit 0;
+                   - every lit dot is stretched one dot to the right, for
+                     UDGs only, and this cannot be switched off.
+                   Examples: 00010001 shows as 11001100 with eight dots and
+                   110011001 with nine.  The stretch is kept inside the
+                   cell; whether it carries into the next cell is unknown. */
+                std::array<bool, 10> source_dots{};
                 for (int px = 0; px < 8; px++) {
-                    row_dots[(size_t)px] = ((src >> px) & 1u) != 0u;
+                    source_dots[(size_t)px] = ((src >> px) & 1u) != 0u;
                 }
-                row_dots[8] = row_dots[7];
-                row_dots[9] = row_dots[8];
+                source_dots[8] = source_dots[0];
+                source_dots[9] = source_dots[8];
+                row_dots[0] = source_dots[0];
+                for (size_t px = 1; px < row_dots.size(); px++) {
+                    row_dots[px] = source_dots[px] || source_dots[px - 1];
+                }
             } else {
                 const int gry = map_scan_to_glyph_row(glyph_scan);
                 if (gry >= 0 && gry < AVDC_GLYPH_ROWS) {

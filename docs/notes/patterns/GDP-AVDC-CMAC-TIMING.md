@@ -608,18 +608,25 @@ characters with 16 stored scan-line bytes each:
 UDG_address = 0x2000 + ((character & 0x7f) * 16) + line_0_to_15
 ```
 
-The character RAM data lines reach the CMAC in reverse order relative to the
-character ROM, so UDG bytes are mirrored: RAM bit 0 is the leftmost dot and
-bit 7 the rightmost, while ROM bytes show bit 7 leftmost. The Partner-tested
-`idp-games` Frogger glyphs match their source art only in this order (see
-[`AVDC-UDG.md`](AVDC-UDG.md)). Do not apply the mirroring to fixed
-character-ROM data.
+UDG dots differ from ROM dots. Measured on a real Partner (team Slack,
+`idp-udg-spec`; details and examples in [`AVDC-UDG.md`](AVDC-UDG.md)):
 
-Schematic sheet 10/14 wires the CMAC D8 input directly to D7, so the ninth
-displayed column repeats the eighth. This holds for both paths: CMAC D7
-carries the rightmost dot, ROM bit 0 or UDG bit 7. The repeat only appears
-with a nine-dot character divider (normally 80 columns); the 132-column mode
-uses eight dots and does not shift D8.
+- UDG bytes are mirrored: RAM bit 0 is the leftmost dot and bit 7 the
+  rightmost, while ROM bytes show bit 7 leftmost.
+- Every lit UDG dot is stretched one dot to the right (`reverse(x | x << 1)`
+  for the first eight dots). This is UDG-only, cannot be turned off, and is
+  separate from the `ATTD3`/`DOTS` stretch described below.
+- With a nine-dot divider the ninth UDG column repeats bit 0, the leftmost
+  dot.
+
+Do not apply any of this to fixed character-ROM data. The board-level cause
+is not established, and whether the UDG stretch carries into the next cell
+is unknown (the emulator keeps it inside the cell).
+
+Schematic sheet 10/14 wires the CMAC D8 input directly to D7, so for ROM
+characters the ninth displayed column repeats the eighth. The repeat only
+appears with a nine-dot character divider (normally 80 columns); the
+132-column mode uses eight dots and does not shift D8.
 
 The 80-column mode's 720 serialized dots occupy 960 periods of the common
 24 MHz framebuffer raster. Because the resulting 4:3 ratio is fractional, the

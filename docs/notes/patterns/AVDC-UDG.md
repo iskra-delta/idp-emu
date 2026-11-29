@@ -32,32 +32,50 @@ display attribute = 04h
 The RAM address `1000h` is not the UDG base. The Partner-tested `idp-games`
 AVDC implementation uses `8 * 1024 + character * 16`, which is `2000h`.
 
-## Bit order
+## Bit order and dot stretch
 
-UDG bytes are mirrored relative to the fixed character ROM. In a UDG row
-byte, bit 0 is the leftmost dot and bit 7 the rightmost:
+The UDG dot rules below were measured on a real Partner and recorded in the
+team Slack (channel `idp-udg-spec`, 2021-10-26, with the bit tests of
+2021-10-19). They differ from the fixed character ROM in three ways:
+
+1. The byte is mirrored. Bit 0 is the leftmost dot and bit 7 the rightmost
+   (the character ROM shows bit 7 leftmost).
+2. Every lit dot is stretched one dot to the right. This applies to UDGs only
+   and cannot be turned off. The first eight dots are therefore
+   `reverse(x | x << 1)`.
+3. In nine-dot mode (normally 80 columns) the ninth column repeats the first,
+   leftmost dot (bit 0). In 132-column mode (eight dots) there is no ninth
+   column.
 
 ```text
-dot column:  0  1  2  3  4  5  6  7
-UDG bit:     0  1  2  3  4  5  6  7    (character ROM: 7 6 5 4 3 2 1 0)
+data 00010001 (11h), eight dots:  11001100
+data 00010001 (11h), nine dots:   110011001
+
+nine-dot rows measured for data 1 to 5:
+  01h  110000001
+  02h  011000000
+  03h  111000001
+  04h  001100000
+  05h  111100001
 ```
 
-For example, the row `..#.#..#` (dots 2, 4 and 7 lit) is the byte `94h`.
-If you draw glyphs MSB-first, as for most other systems, reverse the bits of
-every byte before writing it.
+The stretch never discards a bit: each set bit lights its own dot and the dot
+to its right, so adjacent set bits make longer runs (`03h` lights three dots).
+Every lit run is therefore at least two dots wide, while a gap can be a single
+dot (bits 0 and 3, `09h`, show as `11011000`).
 
-The character RAM data lines reach the SCB2675 CMAC in reverse order relative
-to the character ROM. The Partner-tested `idp-games` Frogger
-(`src/frogger/frogger.c`) confirms this: its glyph bytes reproduce the source
-art in `src/frogger/gfx` only when bit 0 is the leftmost dot. Its first truck
-tile, for example, has the art rows `..XX`, `..X.` and `.XXX` (one art pixel
-per even dot column) and the bytes `50h`, `10h` and `54h`.
+In practice a UDG cell has four independent two-dot pixels across, on bits 0,
+2, 4 and 6. The Partner-tested `idp-games` Frogger (`src/frogger/frogger.c`)
+draws this way: art pixel `k` of a cell is bit `2k`, and its glyph bytes
+reproduce the source art in `src/frogger/gfx` only with bit 0 leftmost. Its
+first truck tile, for example, has the art rows `..XX`, `..X.` and `.XXX` and
+the bytes `50h`, `10h` and `54h`. If you draw glyphs MSB-first, as for most
+other systems, reverse the bits of every byte before writing it.
 
-In nine-dot mode (normally 80 columns), schematic sheet 10/14 ties the CMAC D8
-input to D7, so the ninth column repeats the eighth. CMAC D7 carries UDG bit
-7, the rightmost dot, so a UDG's ninth column repeats its rightmost dot, just
-as for ROM characters. The 132-column mode uses eight dots per character and
-shows no ninth column.
+Not yet known: whether the stretch of the last dot in a cell carries into the
+first dot of the next cell. The emulator keeps the stretch inside the cell.
+The board-level cause of the mirroring, the stretch and the bit-0 repeat is
+not established either.
 
 Attribute bit 3 (`08h`) is not another UDG-select bit. It drives the CMAC
 `DOTS` input, which is sampled for a complete scan line and stretches dots
@@ -221,6 +239,8 @@ before the firmware has initialized and enabled the GDP text display.
   character-code factor of 16 was omitted.
 - The glyph appears mirrored left to right: the source rows were prepared
   MSB-first. On the Partner, UDG bit 0 is the leftmost dot.
+- Lines look thicker than designed, or single dots appear as pairs: every lit
+  UDG dot is stretched one dot to the right. Draw on bits 0, 2, 4 and 6.
 - Only part of the character is stable after a mode change: fewer than all 16
   row bytes were initialized.
 - The program hangs in `wait_access`: the AVDC display is not running.
