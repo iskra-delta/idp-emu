@@ -204,6 +204,7 @@ typedef struct {
     uint8_t head;
     bool motor;
     bool ready;
+    bool diskette;      /* a diskette is in the drive (index pulses arrive) */
     bool two_sided;
     bool write_protected;
     bool fault;
@@ -257,6 +258,7 @@ typedef struct {
     uint8_t seek_busy_mask;
     uint32_t exec_delay;
     bool exec_pending;
+    bool waiting_for_diskette;  /* data command waits for index pulses */
 
     /* sector data buffer for execution phase */
     uint8_t data_buf[I8272_SECTOR_SIZE];
@@ -295,6 +297,10 @@ uint64_t i8272_tick_pins(i8272_t *fdc, uint64_t pins);
 uint64_t i8272_irq_pins(i8272_t *fdc, uint64_t pins);
 /* Board-facing drive input/control lines. */
 void i8272_set_drive_ready(i8272_t *fdc, int drive, bool ready);
+/* A ready drive without a diskette gives no index pulses: data commands on
+   it wait until a diskette is inserted or the controller is reset. Drives
+   start with a diskette after reset. */
+void i8272_set_drive_diskette(i8272_t *fdc, int drive, bool present);
 void i8272_set_drive_motor(i8272_t *fdc, int drive, bool on);
 void i8272_set_drive_media(i8272_t *fdc, int drive, bool two_sided,
                            bool write_protected, uint8_t sector_size_code);
@@ -407,6 +413,20 @@ void i8272_set_drive_ready(i8272_t *fdc, int drive, bool ready) {
     CHIPS_ASSERT(fdc);
     CHIPS_ASSERT((drive >= 0) && (drive < I8272_MAX_DRIVES));
     fdc->drive[drive].ready = ready;
+}
+
+static void _i8272_execute_command(i8272_t *fdc);
+
+void i8272_set_drive_diskette(i8272_t *fdc, int drive, bool present) {
+    CHIPS_ASSERT(fdc);
+    CHIPS_ASSERT((drive >= 0) && (drive < I8272_MAX_DRIVES));
+    fdc->drive[drive].diskette = present;
+    /* Inserting a diskette brings the index pulses the waiting command
+       needs, so it carries on as if the diskette had been there. */
+    if (present && fdc->waiting_for_diskette && (fdc->last_us == drive)) {
+        fdc->waiting_for_diskette = false;
+        _i8272_execute_command(fdc);
+    }
 }
 
 void i8272_set_drive_motor(i8272_t *fdc, int drive, bool on) {
@@ -1054,7 +1074,47 @@ static void _i8272_exec_invalid(i8272_t *fdc) {
 
     Dispatch command execution after all command bytes are received.
 */
+/*
+    Read, write, read ID, format and scan commands locate sectors by the index
+    pulses and ID fields on the diskette. A ready drive without a diskette
+    gives no index pulses, so the controller waits for them: the command
+    stays in the execution phase with no data request, no result and no
+    interrupt until a diskette is inserted or the controller is reset. Seek,
+    recalibrate and sense drive status do not need the diskette.
+*/
+static bool _i8272_waits_for_missing_diskette(i8272_t *fdc) {
+    switch (fdc->cmd_code) {
+        case I8272_CMD_READ_TRACK:
+        case I8272_CMD_READ_DATA:
+        case I8272_CMD_READ_DELETED:
+        case I8272_CMD_WRITE_DATA:
+        case I8272_CMD_WRITE_DELETED:
+        case I8272_CMD_FORMAT_TRACK:
+        case I8272_CMD_READ_ID:
+        case I8272_CMD_SCAN_EQUAL:
+        case I8272_CMD_SCAN_LOW_EQUAL:
+        case I8272_CMD_SCAN_HIGH_EQUAL:
+            break;
+        default:
+            return false;
+    }
+    const uint8_t us = fdc->cmd[1] & 0x03;
+    if (!fdc->drive[us].ready || fdc->drive[us].diskette)
+        return false;
+    fdc->last_us = us;
+    fdc->data_len = 0;
+    fdc->data_idx = 0;
+    fdc->transfer_kind = _I8272_XFER_NONE;
+    fdc->terminal_count = false;
+    fdc->phase = I8272_PHASE_EXECUTE;
+    fdc->msr = I8272_MSR_CB;
+    fdc->waiting_for_diskette = true;
+    return true;
+}
+
 static void _i8272_execute_command(i8272_t *fdc) {
+    if (_i8272_waits_for_missing_diskette(fdc))
+        return;
     switch (fdc->cmd_code) {
         case I8272_CMD_SPECIFY:         _i8272_exec_specify(fdc); break;
         case I8272_CMD_SENSE_DRIVE:     _i8272_exec_sense_drive(fdc); break;
@@ -1121,6 +1181,7 @@ void i8272_reset(i8272_t *fdc) {
     fdc->seek_busy_mask = 0;
     fdc->exec_delay = 0;
     fdc->exec_pending = false;
+    fdc->waiting_for_diskette = false;
     fdc->data_len = 0;
     fdc->data_idx = 0;
     fdc->transfer_size = 0;
@@ -1142,6 +1203,7 @@ void i8272_reset(i8272_t *fdc) {
         fdc->drive[i].head = 0;
         fdc->drive[i].motor = false;
         fdc->drive[i].ready = false;
+        fdc->drive[i].diskette = true;
         fdc->drive[i].two_sided = false;
         fdc->drive[i].write_protected = false;
         fdc->drive[i].fault = false;

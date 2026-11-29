@@ -13,6 +13,8 @@
 
 namespace {
 constexpr uint64_t PARTNER_HDD_SIZE = 1224ULL * 32 * 256;
+// The Partner has two floppy drives (0 and 1), always attached.
+constexpr int PARTNER_FLOPPY_DRIVES = 2;
 constexpr uint8_t FDC_INT_NEEDED = 1 << 0;
 constexpr uint8_t FDC_INT_REQUESTED = 1 << 1;
 constexpr uint8_t FDC_INT_SERVICED = 1 << 2;
@@ -1716,6 +1718,7 @@ void partner::load_disk(int drive, const std::string &path)
     }
 
     i8272_set_drive_ready(&fdc, drive, true);
+    i8272_set_drive_diskette(&fdc, drive, true);
     i8272_set_drive_media(&fdc, drive, disk.heads > 1, false, 1);
 }
 
@@ -1781,16 +1784,7 @@ bool partner::read_sector_cb(int drive, int c, int h, int r, int n,
 {
     auto *self = static_cast<partner *>(user);
     if (drive < 0 || drive >= I8272_MAX_DRIVES) return false;
-    int resolved_drive = drive;
-    if ((drive == 1) &&
-        self->disks_[1].data.empty() &&
-        !self->disks_[0].data.empty() &&
-        self->disks_[2].data.empty() &&
-        self->disks_[3].data.empty())
-    {
-        resolved_drive = 0;
-    }
-    const auto &disk = self->disks_[resolved_drive];
+    const auto &disk = self->disks_[drive];
     if (disk.data.empty()) return false;
 
     uint16_t sector_size = (n == 0) ? 128 : (128 << n);
@@ -1817,16 +1811,7 @@ bool partner::write_sector_cb(int drive, int c, int h, int r, int n,
 {
     auto *self = static_cast<partner *>(user);
     if (drive < 0 || drive >= I8272_MAX_DRIVES) return false;
-    int resolved_drive = drive;
-    if ((drive == 1) &&
-        self->disks_[1].data.empty() &&
-        !self->disks_[0].data.empty() &&
-        self->disks_[2].data.empty() &&
-        self->disks_[3].data.empty())
-    {
-        resolved_drive = 0;
-    }
-    auto &disk = self->disks_[resolved_drive];
+    auto &disk = self->disks_[drive];
     if (disk.data.empty()) return false;
 
     uint16_t sector_size = (n == 0) ? 128 : (128 << n);
@@ -2336,17 +2321,13 @@ void partner::tick()
 
 void partner::restore_drive_ready_flags()
 {
+    // Floppy drives 0 and 1 are always attached, so their READY input is
+    // active; an image only means a diskette is in the drive. A drive
+    // without a diskette gives no index pulses, like a real empty drive.
     for (int i = 0; i < I8272_MAX_DRIVES; i++) {
-        i8272_set_drive_ready(&fdc, i, !disks_[i].data.empty());
+        i8272_set_drive_ready(&fdc, i, i < PARTNER_FLOPPY_DRIVES);
+        i8272_set_drive_diskette(&fdc, i, !disks_[i].data.empty());
         i8272_set_drive_media(&fdc, i, disks_[i].heads > 1, false, 1);
-    }
-    if (disks_[1].data.empty() &&
-        !disks_[0].data.empty() &&
-        disks_[2].data.empty() &&
-        disks_[3].data.empty())
-    {
-        i8272_set_drive_ready(&fdc, 1, true);
-        i8272_set_drive_media(&fdc, 1, disks_[0].heads > 1, false, 1);
     }
 }
 

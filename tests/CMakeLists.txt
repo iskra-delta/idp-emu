@@ -243,6 +243,28 @@ target_link_libraries(test_partner_gdp_hdd_boot PRIVATE
 
 add_test(NAME partner_gdp_hdd_boot_integration COMMAND test_partner_gdp_hdd_boot)
 
+add_executable(test_partner_empty_floppy
+    test_partner_empty_floppy.cpp
+    ../src/chips_impl.cpp
+    ../src/partner.cpp
+    ../src/partner_crt.cpp
+    ../src/partner_gdp.cpp
+    ../src/partner_gdp_keyboard.cpp
+    ../src/terminal/terminal_factory.cpp
+    ../src/terminal/vt52_terminal.cpp
+    ../src/gui/display.cpp
+)
+
+target_include_directories(test_partner_empty_floppy PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(test_partner_empty_floppy PRIVATE
+    GL_GLEXT_PROTOTYPES
+    IDP_SOURCE_ROOT="${CMAKE_SOURCE_DIR}"
+)
+target_link_libraries(test_partner_empty_floppy PRIVATE
+    chipsex SDL2::SDL2 OpenGL::GL)
+
+add_test(NAME partner_empty_floppy_integration COMMAND test_partner_empty_floppy)
+
 if(UNIX)
     add_executable(test_partner_squid_sio
         test_partner_squid_sio.cpp
@@ -389,6 +411,7 @@ foreach(partner_test_target
     test_partner_keyboard_line
     test_partner_gdp_boot
     test_partner_gdp_hdd_boot
+    test_partner_empty_floppy
     test_partner_external_im2
     test_partner_board
     test_partner_covox
