@@ -195,15 +195,17 @@ static int test_ctrl2_vector_line_styles()
     int fails = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++fails; } } while (0)
 
+    /* Patterns are anchored to the end point (X = 35, pattern position 0),
+       so the 15-step line reads each pattern backwards from X = 35. */
     static constexpr bool expected[4][16] = {
         { true, true, true, true, true, true, true, true,
           true, true, true, true, true, true, true, true },
-        { true, true, false, false, true, true, false, false,
-          true, true, false, false, true, true, false, false },
-        { true, true, true, true, false, false, false, false,
-          true, true, true, true, false, false, false, false },
-        { true, true, true, true, true, true, true, true,
-          true, true, false, false, true, true, false, false },
+        { false, false, true, true, false, false, true, true,
+          false, false, true, true, false, false, true, true },
+        { false, false, false, false, true, true, true, true,
+          false, false, false, false, true, true, true, true },
+        { false, false, true, true, false, false, true, true,
+          true, true, true, true, true, true, true, true },
     };
 
     for (uint8_t style = 0; style < 4; ++style) {
@@ -525,9 +527,9 @@ static int test_extended_vectors_and_bresenham()
     for (const endpoint& p : bresenham)
         CHECK(pixel_on(line, p.x, p.y));
 
-    /* Line patterns restart at the command origin. A right-to-left line is
-       therefore the spatial reverse of the same pattern drawn left-to-right,
-       matching the Partner hardware observation without reversing the mask. */
+    /* Line patterns are anchored to the vector's end point. A right-to-left
+       dotted line from X = 35 to X = 20 therefore starts with two dots off
+       (15 and 14 steps from the end) and ends with X = 21 and 20 on. */
     ef9367_clear_framebuffers(&line);
     line.cr2 = 1;
     line.x = 35;
@@ -535,10 +537,12 @@ static int test_extended_vectors_and_bresenham()
     line.dx = 15;
     line.dy = 0;
     ef9367_command(&line, 0x16);
-    CHECK(pixel_on(line, 35, 20));
-    CHECK(pixel_on(line, 34, 20));
-    CHECK(!pixel_on(line, 33, 20));
-    CHECK(!pixel_on(line, 32, 20));
+    CHECK(!pixel_on(line, 35, 20));
+    CHECK(!pixel_on(line, 34, 20));
+    CHECK(pixel_on(line, 33, 20));
+    CHECK(pixel_on(line, 32, 20));
+    CHECK(pixel_on(line, 21, 20));
+    CHECK(pixel_on(line, 20, 20));
 
 #undef CHECK
     return fails;
@@ -764,6 +768,246 @@ static int test_idle_tick_matches_generic_tick()
     return fails;
 }
 
+/* Independent statement of the end-anchored pattern rule: `remaining` is the
+   number of steps from a dot to the vector's end point. */
+static bool expected_pattern_on(int style, int remaining)
+{
+    const int p = remaining & 15;
+    switch (style) {
+        case 1: return (p & 3) < 2;                       // 2 on, 2 off
+        case 2: return (p & 7) < 4;                       // 4 on, 4 off
+        case 3: return (p < 10) || (p == 12) || (p == 13); // 10/2/2/2
+        default: return true;                             // continuous
+    }
+}
+
+static int test_reference_program_dotted_line_alignment()
+{
+    int fails = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d (dX=%d): %s\n", __FILE__, __LINE__, dx, #c); ++fails; } } while (0)
+
+    /* The routine that renders a dotted line from X to X+dX correctly on the
+       real Partner: erase the span, draw the dotted line right to left from
+       X+dX back to X, then move forward to X+dX with the pen up. It must
+       light the dots the old emulator drew left to right from X. */
+    for (const int dx : {5, 6, 7, 8, 15, 16, 30}) {
+        ef9367_t gdp{};
+        ef9367_init(&gdp);
+        const int x0 = 100;
+        const int y0 = 40;
+
+        // Light the span first so the erase step is observable.
+        pen_down(&gdp);
+        gdp.x = x0;
+        gdp.y = y0;
+        gdp.dx = (uint8_t)dx;
+        gdp.dy = 0;
+        ef9367_command(&gdp, 0x10);
+        gdp.x = x0;
+
+        ef9367_command(&gdp, 0x01); // eraser, still down
+        gdp.cr2 = 0;
+        ef9367_command(&gdp, 0x10); // erase X -> X+dX
+        ef9367_command(&gdp, 0x00); // pen
+        gdp.cr2 = 1;
+        ef9367_command(&gdp, 0x16); // dotted X+dX -> X
+        ef9367_command(&gdp, 0x03); // pen up
+        gdp.cr2 = 0;
+        ef9367_command(&gdp, 0x10); // move X -> X+dX
+
+        CHECK(gdp.x == x0 + dx);
+        CHECK(gdp.y == y0);
+        for (int i = 0; i <= dx; ++i)
+            CHECK(pixel_on(gdp, x0 + i, y0) == ((i & 3) < 2));
+        CHECK(!pixel_on(gdp, x0 - 1, y0));
+        CHECK(!pixel_on(gdp, x0 + dx + 1, y0));
+    }
+
+#undef CHECK
+    return fails;
+}
+
+static int test_dotted_line_left_to_right_is_end_anchored()
+{
+    int fails = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++fails; } } while (0)
+
+    ef9367_t gdp{};
+    ef9367_init(&gdp);
+    pen_down(&gdp);
+    gdp.cr2 = 1;
+    gdp.x = 200;
+    gdp.y = 60;
+    gdp.dx = 6;
+    gdp.dy = 0;
+    ef9367_command(&gdp, 0x10);
+
+    CHECK(!pixel_on(gdp, 200, 60));
+    CHECK(pixel_on(gdp, 201, 60));
+    CHECK(pixel_on(gdp, 202, 60));
+    CHECK(!pixel_on(gdp, 203, 60));
+    CHECK(!pixel_on(gdp, 204, 60));
+    CHECK(pixel_on(gdp, 205, 60));
+    CHECK(pixel_on(gdp, 206, 60));
+    CHECK(count_lit(gdp, 199, 60, 207, 60) == 4);
+    CHECK(gdp.x == 206);
+    CHECK(gdp.y == 60);
+
+#undef CHECK
+    return fails;
+}
+
+static int test_patterned_oblique_vectors_always_plot_end_point()
+{
+    int fails = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d (style=%d cmd=%02X dX=%d dY=%d): %s\n", __FILE__, __LINE__, style, (unsigned)cmd, dx, dy, #c); ++fails; } } while (0)
+
+    static constexpr uint8_t cmds[4] = { 0x11, 0x13, 0x15, 0x17 };
+    static constexpr int signs_x[4] = { +1, -1, +1, -1 };
+    static constexpr int signs_y[4] = { +1, +1, -1, -1 };
+    const int x0 = 500;
+    const int y0 = 250;
+
+    for (int style = 1; style <= 3; ++style) {
+        for (int q = 0; q < 4; ++q) {
+            const uint8_t cmd = cmds[q];
+            for (int dx = 0; dx <= 20; ++dx) {
+                for (const int dy : {0, 1, 3, 6, 7, 12, 20}) {
+                    ef9367_t gdp{};
+                    ef9367_init(&gdp);
+                    pen_down(&gdp);
+                    gdp.cr2 = (uint8_t)style;
+                    gdp.x = x0;
+                    gdp.y = y0;
+                    gdp.dx = (uint8_t)dx;
+                    gdp.dy = (uint8_t)dy;
+                    ef9367_command(&gdp, cmd);
+
+                    const int x1 = x0 + signs_x[q] * dx;
+                    const int y1 = y0 + signs_y[q] * dy;
+                    const int steps = (dx > dy) ? dx : dy;
+                    CHECK(gdp.x == x1);
+                    CHECK(gdp.y == y1);
+                    CHECK(pixel_on(gdp, x1, y1));
+                    if (steps > 0) {
+                        CHECK(pixel_on(gdp, x0, y0) ==
+                              expected_pattern_on(style, steps));
+                    }
+                }
+            }
+        }
+    }
+
+#undef CHECK
+    return fails;
+}
+
+static int test_small_vectors_follow_end_anchored_patterns()
+{
+    int fails = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++fails; } } while (0)
+
+    /* Every small vector draws exactly what the matching standard vector
+       (same dX, dY and direction bits) draws, for every line style. */
+    for (uint8_t style = 0; style < 4; ++style) {
+        for (uint8_t low = 0; low < 8; ++low) {
+            for (uint8_t dx = 0; dx < 4; ++dx) {
+                for (uint8_t dy = 0; dy < 4; ++dy) {
+                    ef9367_t small{};
+                    ef9367_t standard{};
+                    ef9367_init(&small);
+                    ef9367_init(&standard);
+                    pen_down(&small);
+                    pen_down(&standard);
+                    small.cr2 = standard.cr2 = style;
+                    small.x = standard.x = 300;
+                    small.y = standard.y = 200;
+                    standard.dx = dx;
+                    standard.dy = dy;
+
+                    ef9367_command(&small, (uint8_t)(0x80u | (dx << 5) |
+                                                     (dy << 3) | low));
+                    ef9367_command(&standard, (uint8_t)(0x10u | low));
+
+                    CHECK(small.x == standard.x);
+                    CHECK(small.y == standard.y);
+                    CHECK(std::memcmp(small.fb[0], standard.fb[0],
+                                      sizeof(small.fb[0])) == 0);
+                }
+            }
+        }
+    }
+
+    /* Explicit case: a 3-dot dotted small vector to +X (E0h) from X = 40
+       leaves X = 40 and 41 off and lights X = 42 and the end point 43. */
+    ef9367_t gdp{};
+    ef9367_init(&gdp);
+    pen_down(&gdp);
+    gdp.cr2 = 1;
+    gdp.x = 40;
+    gdp.y = 70;
+    ef9367_command(&gdp, 0xE0);
+    CHECK(!pixel_on(gdp, 40, 70));
+    CHECK(!pixel_on(gdp, 41, 70));
+    CHECK(pixel_on(gdp, 42, 70));
+    CHECK(pixel_on(gdp, 43, 70));
+    CHECK(gdp.x == 43);
+
+#undef CHECK
+    return fails;
+}
+
+static int test_line_style_does_not_change_geometry_or_timing()
+{
+    int fails = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d (cmd=%02X style=%d): %s\n", __FILE__, __LINE__, (unsigned)cmd, (int)style, #c); ++fails; } } while (0)
+
+    struct vector_case { uint8_t cmd; uint8_t dx; uint8_t dy; int dots; };
+    static constexpr vector_case cases[] = {
+        { 0x10, 13, 0, 14 },  // axis +X
+        { 0x14, 0, 9, 10 },   // axis -Y
+        { 0x11, 13, 5, 14 },  // oblique +X/+Y
+        { 0x17, 4, 11, 12 },  // oblique -X/-Y
+        { 0xDD, 0, 0, 4 },    // small oblique dX=2 dY=3, +X/-Y
+    };
+
+    for (const vector_case &c : cases) {
+        uint8_t cmd = c.cmd;
+        uint8_t style = 0;
+        ef9367_t reference{};
+        ef9367_init(&reference);
+        pen_down(&reference);
+        reference.x = 400;
+        reference.y = 300;
+        reference.dx = c.dx;
+        reference.dy = c.dy;
+        ef9367_command(&reference, cmd);
+
+        // Continuous lines light every dot, including both end points.
+        CHECK(count_lit(reference, 380, 280, 420, 320) == c.dots);
+        CHECK(pixel_on(reference, 400, 300));
+        CHECK(pixel_on(reference, reference.x, reference.y));
+
+        for (style = 1; style < 4; ++style) {
+            ef9367_t gdp{};
+            ef9367_init(&gdp);
+            pen_down(&gdp);
+            gdp.cr2 = style;
+            gdp.x = 400;
+            gdp.y = 300;
+            gdp.dx = c.dx;
+            gdp.dy = c.dy;
+            ef9367_command(&gdp, cmd);
+            CHECK(gdp.x == reference.x);
+            CHECK(gdp.y == reference.y);
+            CHECK(gdp.busy_ticks == reference.busy_ticks);
+        }
+    }
+
+#undef CHECK
+    return fails;
+}
+
 } // namespace
 
 int main()
@@ -784,6 +1028,11 @@ int main()
     fails += test_status_interrupt_lightpen_and_memory_request();
     fails += test_partner_control_and_vblank_pins();
     fails += test_idle_tick_matches_generic_tick();
+    fails += test_reference_program_dotted_line_alignment();
+    fails += test_dotted_line_left_to_right_is_end_anchored();
+    fails += test_patterned_oblique_vectors_always_plot_end_point();
+    fails += test_small_vectors_follow_end_anchored_patterns();
+    fails += test_line_style_does_not_change_geometry_or_timing();
 
     if (fails == 0) {
         std::printf("test_ef9367: all tests passed\n");

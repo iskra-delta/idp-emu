@@ -337,8 +337,10 @@ static inline int _ef9367_iabs(int v) {
     return (v < 0) ? -v : v;
 }
 
-static inline bool _ef9367_vector_pattern_on(uint8_t cr2, int step) {
-    const unsigned phase = (unsigned)step & 0x0Fu;
+/* `remaining` is the number of steps left to the vector's end point, so
+   pattern position 0 falls on the end point (see _ef9367_draw_line_to). */
+static inline bool _ef9367_vector_pattern_on(uint8_t cr2, int remaining) {
+    const unsigned phase = (unsigned)remaining & 0x0Fu;
     switch (cr2 & 0x03u) {
         case 0x01: /* dotted: 2 dots on, 2 dots off */
             return (phase & 0x03u) < 2u;
@@ -351,6 +353,16 @@ static inline bool _ef9367_vector_pattern_on(uint8_t cr2, int step) {
     }
 }
 
+/*
+    Line patterns are anchored to the vector's end point: the dot at step i
+    of an N-step vector uses pattern position N - i, so the end point is
+    always plotted and the start point depends on the length. This models
+    the EF9367 taking the pattern from its length counter as it counts down.
+    It matches a reference program that draws the same dotted line on the
+    real Partner right to left (from X+dX back to X) that the old emulator
+    drew left to right, but it has not been confirmed on hardware.
+    The pattern restarts with every vector.
+*/
 static inline void _ef9367_draw_line_to(ef9367_t *gdp, int dst_x, int dst_y) {
     int x = (int)gdp->x;
     int y = (int)gdp->y;
@@ -358,10 +370,13 @@ static inline void _ef9367_draw_line_to(ef9367_t *gdp, int dst_x, int dst_y) {
     const int sx = x < dst_x ? 1 : -1;
     const int dy = -_ef9367_iabs(dst_y - y);
     const int sy = y < dst_y ? 1 : -1;
+    /* This Bresenham loop advances one dot per step, moving diagonally
+       where needed, so the vector has max(|dX|, |dY|) steps. */
+    const int steps = (dx > -dy) ? dx : -dy;
     int error = dx + dy;
     int step = 0;
     for (;;) {
-        if (_ef9367_vector_pattern_on(gdp->cr2, step))
+        if (_ef9367_vector_pattern_on(gdp->cr2, steps - step))
             _ef9367_plot(gdp, x, y);
         if (x == dst_x && y == dst_y)
             break;
