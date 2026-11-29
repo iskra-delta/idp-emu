@@ -608,13 +608,16 @@ characters with 16 stored scan-line bytes each:
 UDG_address = 0x2000 + ((character & 0x7f) * 16) + line_0_to_15
 ```
 
-Schematic sheet 10/14 wires the CMAC D8 input directly to D7, so the fixed-ROM
-ninth displayed column repeats the eighth. The Partner RAM path also swaps D0
-and D7 as a board construction error. On that path the tied D7/D8 inputs
-therefore repeat the wrong visual endpoint rather than producing the intended
-eighth/ninth pair. Preserve this malformed UDG behavior: it is how the real
-Partner is wired and is why UDGs were not used in practice. Do not apply the
-RAM-path swap to fixed character-ROM data. This repeat defect only manifests
+The character RAM data lines reach the CMAC in reverse order relative to the
+character ROM, so UDG bytes are mirrored: RAM bit 0 is the leftmost dot and
+bit 7 the rightmost, while ROM bytes show bit 7 leftmost. The Partner-tested
+`idp-games` Frogger glyphs match their source art only in this order (see
+[`AVDC-UDG.md`](AVDC-UDG.md)). Do not apply the mirroring to fixed
+character-ROM data.
+
+Schematic sheet 10/14 wires the CMAC D8 input directly to D7, so the ninth
+displayed column repeats the eighth. This holds for both paths: CMAC D7
+carries the rightmost dot, ROM bit 0 or UDG bit 7. The repeat only appears
 with a nine-dot character divider (normally 80 columns); the 132-column mode
 uses eight dots and does not shift D8.
 

@@ -32,20 +32,32 @@ display attribute = 04h
 The RAM address `1000h` is not the UDG base. The Partner-tested `idp-games`
 AVDC implementation uses `8 * 1024 + character * 16`, which is `2000h`.
 
-## Partner wiring detail
+## Bit order
 
-The UDG data path swaps D0 and D7. The swap applies only to writable character
-RAM, not to the fixed character ROM. If the bits of a source row are
-`abcdefgh` from D7 to D0, the visible row is affected by exchanging the two
-end bits. Either compensate when preparing the bytes or deliberately use rows
-whose D7 and D0 values match, as the example does.
+UDG bytes are mirrored relative to the fixed character ROM. In a UDG row
+byte, bit 0 is the leftmost dot and bit 7 the rightmost:
 
-There is a second consequence in nine-dot mode: schematic sheet 10/14 ties the
-CMAC D8 input to D7 so the fixed character ROM repeats its eighth displayed
-column as column nine. Combined with the UDG-only D0/D7 swap, writable
-characters repeat the wrong visual endpoint. This is a real board construction
-error and is emulated as built. It does not appear in 132-column mode, which
-uses eight dots per character and never shifts D8.
+```text
+dot column:  0  1  2  3  4  5  6  7
+UDG bit:     0  1  2  3  4  5  6  7    (character ROM: 7 6 5 4 3 2 1 0)
+```
+
+For example, the row `..#.#..#` (dots 2, 4 and 7 lit) is the byte `94h`.
+If you draw glyphs MSB-first, as for most other systems, reverse the bits of
+every byte before writing it.
+
+The character RAM data lines reach the SCB2675 CMAC in reverse order relative
+to the character ROM. The Partner-tested `idp-games` Frogger
+(`src/frogger/frogger.c`) confirms this: its glyph bytes reproduce the source
+art in `src/frogger/gfx` only when bit 0 is the leftmost dot. Its first truck
+tile, for example, has the art rows `..XX`, `..X.` and `.XXX` (one art pixel
+per even dot column) and the bytes `50h`, `10h` and `54h`.
+
+In nine-dot mode (normally 80 columns), schematic sheet 10/14 ties the CMAC D8
+input to D7, so the ninth column repeats the eighth. CMAC D7 carries UDG bit
+7, the rightmost dot, so a UDG's ninth column repeats its rightmost dot, just
+as for ROM characters. The 132-column mode uses eight dots per character and
+shows no ninth column.
 
 Attribute bit 3 (`08h`) is not another UDG-select bit. It drives the CMAC
 `DOTS` input, which is sampled for a complete scan line and stretches dots
@@ -178,8 +190,8 @@ wait_ready:
         jr      z,wait_ready
         ret
 
-; Eight visible rows followed by eight blank rows. D7 equals D0 in every
-; nonblank byte, so the Partner's D0/D7 wiring swap leaves this face intact.
+; Eight visible rows followed by eight blank rows. Every row is symmetric,
+; so the face looks the same whichever end of the byte is drawn first.
 glyph:
         .db     0x3C,0x42,0xA5,0x81
         .db     0xA5,0x99,0x42,0x3C
@@ -207,8 +219,8 @@ before the firmware has initialized and enabled the GDP text display.
 - A normal ROM character appears: the display-cell attribute is missing bit 2.
 - The wrong glyph or no glyph appears: the data was written at `1000h` or the
   character-code factor of 16 was omitted.
-- The two edge pixels are reversed: the source rows did not account for the
-  Partner D0/D7 swap.
+- The glyph appears mirrored left to right: the source rows were prepared
+  MSB-first. On the Partner, UDG bit 0 is the leftmost dot.
 - Only part of the character is stable after a mode change: fewer than all 16
   row bytes were initialized.
 - The program hangs in `wait_access`: the AVDC display is not running.

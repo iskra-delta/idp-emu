@@ -756,23 +756,17 @@ void partner_gdp::render_to(display &disp)
                 const int row16 = map_scan_to_user_row16(glyph_scan);
                 const uint16_t user_addr = (uint16_t)((AVDC_UDG_BASE + ((uint16_t)(ch & 0x7Fu) * 16u) + (uint16_t)row16) & 0x3FFFu);
                 const uint8_t src = avdc_.vram[user_addr];
-                bool d[8]{};
-                for (int i = 0; i < 8; i++) {
-                    d[i] = ((src >> i) & 1u) != 0u;
+                // The character RAM data lines reach the CMAC in reverse
+                // order, so a UDG byte is mirrored relative to the fixed
+                // character ROM: RAM bit 0 is the leftmost dot and bit 7 the
+                // rightmost (Partner-tested idp-games Frogger art confirms
+                // this).  CMAC D8 is tied to D7, which carries RAM bit 7, so
+                // in nine-dot mode the ninth column repeats the rightmost
+                // dot, exactly as for ROM characters.
+                for (int px = 0; px < 8; px++) {
+                    row_dots[(size_t)px] = ((src >> px) & 1u) != 0u;
                 }
-                // Partner board quirk: D0 and D7 are swapped only for user chars.
-                std::swap(d[0], d[7]);
-                // CMAC D8 is tied to physical D7.  Keep this in pin order:
-                // the RAM-path D0/D7 swap places physical D7 in d[7].
-                row_dots[0] = d[7];
-                row_dots[1] = d[6];
-                row_dots[2] = d[5];
-                row_dots[3] = d[4];
-                row_dots[4] = d[3];
-                row_dots[5] = d[2];
-                row_dots[6] = d[1];
-                row_dots[7] = d[0];
-                row_dots[8] = d[7];
+                row_dots[8] = row_dots[7];
                 row_dots[9] = row_dots[8];
             } else {
                 const int gry = map_scan_to_glyph_row(glyph_scan);

@@ -506,19 +506,18 @@ cases are recorded in
 The character generator has a 2 KiB writable character RAM. Attribute bit 2
 selects it instead of the character ROM, providing 128 user-defined characters
 with 16 scan-line bytes each. Character RAM is addressed as
-`0x2000 + (character & 0x7f) * 16 + line`; its board wiring swaps D0 and D7.
+`0x2000 + (character & 0x7f) * 16 + line`. Its data lines reach the CMAC in
+reverse order, so UDG bytes are mirrored relative to the character ROM: bit 0
+is the leftmost dot.
 The complete programming procedure and a runnable CP/M example are in
 [`AVDC-UDG.md`](../notes/patterns/AVDC-UDG.md).
 
 On sheet 10/14 the SCB2675 CMAC D8 input is connected directly to D7. Thus in
-the nine-dot divider mode the fixed-ROM ninth displayed column repeats the
-eighth; it is not an independent glyph bit. The writable-character path has a
-separate board construction error which swaps D0 and D7. Consequently the
-tied D7/D8 inputs repeat the wrong visual endpoint for UDGs. This malformed
-UDG behavior is real Partner hardware behavior and must not be normalized in
-the emulator; in practice it is why the UDG facility was not used. The repeat
-defect is absent in 132-column mode because that mode displays eight dots per
-character and never shifts the tied D8 input.
+the nine-dot divider mode the ninth displayed column repeats the eighth; it is
+not an independent glyph bit. CMAC D7 carries the rightmost dot on both paths
+(ROM bit 0, UDG bit 7), so ROM characters and UDGs alike repeat their
+rightmost dot. The repeat is absent in 132-column mode because that mode
+displays eight dots per character and never shifts the tied D8 input.
 
 CMAC `DOTS` is driven by attribute-data bit 3 (`ATTD3`). The SCB2675 samples
 this signal on the falling edge of `BLANK`, so it controls the entire following
