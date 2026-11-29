@@ -3,6 +3,7 @@
 #include "file_dialog.hpp"
 #include "panel_display.hpp"
 #include "screen_recorder.hpp"
+#include "keyboard_autorepeat.hpp"
 #include "terminal_keymap.hpp"
 #include "../debugger.hpp"
 #include "../machine_configuration.hpp"
@@ -144,6 +145,11 @@ private:
     std::vector<uint8_t> key_buf_;
     std::string imgui_ini_path_;
     terminal_key_repeat_limiter key_repeat_limiter_{};
+    // GDP keyboard: the Partner keyboard's own auto repeat replaces the
+    // host's. A text-input event produced by an ignored host repeat is
+    // dropped as well.
+    keyboard_autorepeat keyboard_autorepeat_{};
+    bool drop_repeat_text_input_ = false;
     std::unordered_map<std::string, uint32_t> key_blink_until_ms_{};
     dap_debugger *remote_debugger_ = nullptr;
     std::string screenshot_saved_path_;

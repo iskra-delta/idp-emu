@@ -178,6 +178,14 @@ real pace, and typed or pasted keys reach the computer at about 30 characters
 per second. The other serial channels and the CRT model's terminal line run at
 9600 baud.
 
+The GDP keyboard repeats a held key by itself, as on the real machine: after
+0.5 s the key is sent again 20 times a second (80 characters in 4 seconds)
+until it is released (user manual, section 10.3.4, and a measurement on a real
+Partner). Every key repeats at the same rate, except RETURN, ESC and SET UP,
+which never repeat; pressing another key stops the repeat of the previous one.
+The host's keyboard repeat delay and rate are ignored. Auto repeat can be
+switched off in the Partner's SET UP (and in the CMOS settings).
+
 ### Original Partner floppy compatibility
 
 The original GDP ROM/CP/M software matrix mounts each known sibling-project

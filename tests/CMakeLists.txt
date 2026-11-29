@@ -56,6 +56,15 @@ target_link_libraries(test_terminal_keymap PRIVATE SDL2::SDL2)
 
 add_test(NAME terminal_keymap_unit COMMAND test_terminal_keymap)
 
+add_executable(test_keyboard_autorepeat
+    test_keyboard_autorepeat.cpp
+    ../src/gui/keyboard_autorepeat.cpp
+)
+
+target_include_directories(test_keyboard_autorepeat PRIVATE ${CMAKE_SOURCE_DIR}/src)
+
+add_test(NAME keyboard_autorepeat_unit COMMAND test_keyboard_autorepeat)
+
 add_executable(test_startup_input
     test_startup_input.cpp
     ../src/startup_input.cpp
