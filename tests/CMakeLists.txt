@@ -157,6 +157,25 @@ target_include_directories(test_partner_gdp_keyboard PRIVATE ${CMAKE_SOURCE_DIR}
 
 add_test(NAME partner_gdp_keyboard_unit COMMAND test_partner_gdp_keyboard)
 
+add_executable(test_partner_keyboard_line
+    test_partner_keyboard_line.cpp
+    ../src/chips_impl.cpp
+    ../src/partner.cpp
+    ../src/partner_crt.cpp
+    ../src/partner_gdp.cpp
+    ../src/partner_gdp_keyboard.cpp
+    ../src/terminal/terminal_factory.cpp
+    ../src/terminal/vt52_terminal.cpp
+    ../src/gui/display.cpp
+)
+
+target_include_directories(test_partner_keyboard_line PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(test_partner_keyboard_line PRIVATE
+    GL_GLEXT_PROTOTYPES IDP_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
+target_link_libraries(test_partner_keyboard_line PRIVATE chipsex SDL2::SDL2 OpenGL::GL)
+
+add_test(NAME partner_keyboard_line_unit COMMAND test_partner_keyboard_line)
+
 add_executable(test_partner_gdp_memacc
     test_partner_gdp_memacc.cpp
     ../src/chips_impl.cpp
@@ -358,6 +377,7 @@ foreach(partner_test_target
     test_partner_crt_boot
     test_partner_crt_hdd_boot
     test_partner_gdp_memacc
+    test_partner_keyboard_line
     test_partner_gdp_boot
     test_partner_gdp_hdd_boot
     test_partner_external_im2

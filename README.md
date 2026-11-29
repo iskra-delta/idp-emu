@@ -169,6 +169,15 @@ attach or detach the DAC in **Devices → PIO Devices**. When a Covox is attache
 at the start of a screen recording, its 44.1 kHz mono output is included in the
 AVI with the recorded image.
 
+### Keyboard line rate
+
+The keyboard is connected by an asynchronous 300-baud serial line, as on the
+real machine (Partner user manual, Appendix A). Each byte to or from the
+keyboard takes 33.3 ms, so the beeps the boot sends to the keyboard play at the
+real pace, and typed or pasted keys reach the computer at about 30 characters
+per second. The other serial channels and the CRT model's terminal line run at
+9600 baud.
+
 ### Original Partner floppy compatibility
 
 The original GDP ROM/CP/M software matrix mounts each known sibling-project

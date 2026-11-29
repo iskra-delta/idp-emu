@@ -1394,6 +1394,11 @@ void partner::apply_sio_modem_inputs(uint64_t &bus_pins, sio_port_id port_a, sio
     if (dcd_b) bus_pins |= Z80SIO_DCDB;
 }
 
+uint64_t partner::sio_serial_clock_hz(sio_port_id) const
+{
+    return PARTNER_SIO_CLOCK_HZ;
+}
+
 void partner::service_sio_device(sio_port_id port, z80sio_t *chip, int channel)
 {
     if (!chip)
@@ -1549,7 +1554,7 @@ void partner::service_sio_device(sio_port_id port, z80sio_t *chip, int channel)
 
     const uint8_t data = rt.rx_fifo.front();
     if (!z80sio_line_receive(chip, channel, data, tick_count,
-                             PARTNER_CPU_CLOCK_HZ, PARTNER_SIO_CLOCK_HZ))
+                             PARTNER_CPU_CLOCK_HZ, sio_serial_clock_hz(port)))
         return;
     rt.rx_fifo.pop_front();
     if (rt.rx_fifo.empty() &&
@@ -1580,7 +1585,8 @@ void partner::service_virtual_devices()
         if (z80sio_line_tx_busy(entry.chip, entry.channel) ||
             z80sio_line_rx_busy(entry.chip, entry.channel)) {
             z80sio_line_tick(entry.chip, entry.channel, tick_count,
-                             PARTNER_CPU_CLOCK_HZ, PARTNER_SIO_CLOCK_HZ);
+                             PARTNER_CPU_CLOCK_HZ,
+                             sio_serial_clock_hz(entry.port));
         }
         const int idx = sio_port_index(entry.port);
         if (sio_device_cfg_[idx].kind != sio_device_kind::none) {

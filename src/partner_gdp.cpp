@@ -258,6 +258,20 @@ void partner_gdp::reset()
         terminal_->reset();
 }
 
+uint64_t partner_gdp::sio_serial_clock_hz(sio_port_id port) const
+{
+    /* The GDP keyboard cable on SIO 1 channel A is an asynchronous 300-baud
+       line (Partner WFG/2FG/1FG user manual, Appendix A: "Serijski kanal za
+       tipkovnico - asinhroni, 300 Baudov"). The
+       firmware programs every channel x16 (boot ROM table at 02B6h,
+       WR4 = 44h), so the channel needs a 4.8 kHz clock; the other channels
+       keep 153.6 kHz (9600 baud). The boot's keyboard beeps -- console text
+       decoded by the keyboard as commands -- are paced by this line. */
+    if (port == sio_port_id::sio1_a)
+        return 4800u;
+    return partner::sio_serial_clock_hz(port);
+}
+
 void partner_gdp::tick()
 {
     partner::tick();
@@ -277,7 +291,8 @@ void partner_gdp::tick()
         // channel A. Keep the key path on that real channel so the SIO's RX
         // interrupt machinery remains responsible for delivering characters.
         if (z80sio_line_receive(&sio, Z80SIO_CHANNEL_A, key_fifo_.front(),
-                                get_tick_count(), 4000000, 153600)) {
+                                get_tick_count(), 4000000,
+                                sio_serial_clock_hz(sio_port_id::sio1_a))) {
             key_fifo_.pop_front();
             request_sio_service();
         }

@@ -57,6 +57,7 @@ protected:
     void io_write(uint16_t port, uint8_t data) override;
     bool get_ctc3_trigger_edge() const override { return avdc_irq_edge_; }
     uint64_t clock_expansion_daisy_chain(uint64_t bus_pins) override;
+    uint64_t sio_serial_clock_hz(sio_port_id port) const override;
 
 private:
     std::unique_ptr<terminal_emulator> terminal_;

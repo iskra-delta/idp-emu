@@ -314,6 +314,9 @@ protected:
     virtual bool get_ctc3_trigger_edge() const { return false; }
     // Expansion-card daisy device follows the motherboard FDC glue.
     virtual uint64_t clock_expansion_daisy_chain(uint64_t bus_pins) { return bus_pins; }
+    // Serial (RxC/TxC) clock feeding an SIO channel. The SIO's own x1/x16/x32/
+    // x64 divider then sets the line rate; 153.6 kHz at x16 is 9600 baud.
+    virtual uint64_t sio_serial_clock_hz(sio_port_id port) const;
 
     void restore_drive_ready_flags();
     void service_cpu_bus(uint64_t &pins);
