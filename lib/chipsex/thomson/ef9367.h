@@ -114,7 +114,7 @@ typedef struct {
     bool mw_active;
     int16_t scroll_offset;
     uint8_t scroll_latch;
-    uint8_t glyph_rom[96][7];
+    uint8_t glyph_rom[96][8]; /* 8 rows of 5 dots per character, top row first */
     bool glyph_rom_loaded;
     bool mode_512_lines; /* true=1024x512, false=1024x256 (each line doubled) */
     uint8_t read_bank;   /* 0/1: bank selected for scanout (RBNK) */
@@ -310,6 +310,14 @@ static inline void _ef9367_draw_block(ef9367_t *gdp, int cols, int rows) {
     }
 }
 
+/*
+    The character cell is 5 dots wide and 8 rows high. The origin (X, Y when
+    the command is written) is its bottom-left dot. The ROM holds 8 rows per
+    character, top row first: ROM row k (0..7) is drawn on cell row 7 - k, so
+    the top ROM row is the top of the cell and the last ROM row, which holds
+    the descenders of , ; g j p q y and is empty for most characters, lies on
+    the origin row (datasheet page 6-68, figure for code 41h).
+*/
 static inline void _ef9367_draw_glyph(ef9367_t *gdp, uint8_t ch) {
     if (ch < 0x20 || ch > 0x7F) {
         return;
@@ -322,12 +330,8 @@ static inline void _ef9367_draw_glyph(ef9367_t *gdp, uint8_t ch) {
     const int base_y = (int)gdp->y;
     for (int x_char = 0; x_char < 5; x_char++) {
         for (int y_char = 7; y_char >= 0; y_char--) {
-            bool set = false;
-            if (y_char < 7) {
-                const uint8_t bits = gdp->glyph_rom[gi][6 - y_char];
-                set = (bits & (0x10 >> x_char)) != 0;
-            }
-            if (!set) {
+            const uint8_t bits = gdp->glyph_rom[gi][7 - y_char];
+            if ((bits & (0x10 >> x_char)) == 0) {
                 continue;
             }
             for (int q = 0; q < q_factor; q++) {
@@ -962,7 +966,8 @@ bool ef9367_load_charset_rom(ef9367_t *gdp, const uint8_t *rom, uint32_t size) {
         for (int b = 0; b < 5; b++) {
             bits = (bits << 8) | src[b];
         }
-        for (int r = 0; r < 7; r++) {
+        /* 40 bits = 8 rows of 5 dots, top row in the most significant bits. */
+        for (int r = 0; r < 8; r++) {
             const int shift = 35 - r * 5;
             gdp->glyph_rom[ch][r] = (uint8_t)((bits >> shift) & 0x1F);
         }

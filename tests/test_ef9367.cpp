@@ -5,6 +5,7 @@
 
 #define CHIPS_IMPL
 #include "ef9367.h"
+#include "ef9367_font.hpp"
 
 namespace {
 
@@ -1210,6 +1211,204 @@ static int test_scrlm_high_disables_scroll_mapping()
     return fails;
 }
 
+/* A chip with the built-in character ROM loaded, pen down, CSIZE as given,
+   positioned at (x, y). */
+static void init_with_font(ef9367_t* gdp, uint8_t csize, int x, int y)
+{
+    ef9367_init(gdp);
+    ef9367_load_charset_rom(gdp, ef9367_builtin_font::rom,
+                            ef9367_builtin_font::rom_size);
+    pen_down(gdp);
+    gdp->ch_size = csize;
+    gdp->x = (uint16_t)x;
+    gdp->y = (uint16_t)y;
+}
+
+/* ROM row k (0 = top, 7 = bottom) of character ch, 5 dots, MSB = left. */
+static uint8_t font_row(uint8_t ch, int k)
+{
+    const uint8_t* src = ef9367_builtin_font::rom + (ch - 0x20) * 5;
+    uint64_t bits = 0;
+    for (int b = 0; b < 5; ++b)
+        bits = (bits << 8) | src[b];
+    return (uint8_t)((bits >> (35 - 5 * k)) & 0x1Fu);
+}
+
+static int test_character_cell_matches_datasheet_figure()
+{
+    int fails = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++fails; } } while (0)
+
+    /* Datasheet page 6-68, code 41h: the glyph fills cell rows 7..1 and the
+       origin row (cell row 0) is left unchanged. */
+    static const char* const figure[8] = {
+        ".###.", // cell row 7 (top)
+        "#...#",
+        "#...#",
+        "#####",
+        "#...#",
+        "#...#",
+        "#...#",
+        ".....", // cell row 0 (origin row)
+    };
+    const int x0 = 100;
+    const int y0 = 50;
+    ef9367_t gdp{};
+    init_with_font(&gdp, 0x11, x0, y0);
+    ef9367_write(&gdp, 0x20, 0x41);
+
+    for (int i = 0; i < 8; ++i) {
+        const int y = y0 + 7 - i;
+        for (int c = 0; c < 5; ++c)
+            CHECK(pixel_on(gdp, x0 + c, y) == (figure[i][c] == '#'));
+        CHECK(!pixel_on(gdp, x0 + 5, y)); // spacing column
+    }
+    CHECK(count_lit(gdp, x0 - 2, y0 - 2, x0 + 8, y0 + 10) ==
+          count_lit(gdp, x0, y0 + 1, x0 + 4, y0 + 7));
+    CHECK(gdp.x == x0 + 6);
+    CHECK(gdp.y == y0);
+
+#undef CHECK
+    return fails;
+}
+
+static int test_every_character_uses_all_eight_rom_rows()
+{
+    int fails = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++fails; } } while (0)
+#define CHECK_CH(c) do { if (!(c)) { std::printf("FAIL %s:%d (ch=%02X): %s\n", __FILE__, __LINE__, (unsigned)ch, #c); ++fails; } } while (0)
+
+    /* ROM row k is drawn on cell row 7 - k for every character, so the last
+       ROM row (descenders of , ; g j p q y) lies on the origin row. */
+    int descenders_seen = 0;
+    for (int code = 0x20; code <= 0x7F; ++code) {
+        const uint8_t ch = (uint8_t)code;
+        const int x0 = 200;
+        const int y0 = 80;
+        ef9367_t gdp{};
+        init_with_font(&gdp, 0x11, x0, y0);
+        ef9367_write(&gdp, 0x20, ch);
+        bool cell_matches = true;
+        for (int k = 0; k < 8; ++k) {
+            const uint8_t bits = font_row(ch, k);
+            for (int c = 0; c < 5; ++c) {
+                const bool expected = (bits & (0x10u >> c)) != 0;
+                cell_matches = cell_matches &&
+                               (pixel_on(gdp, x0 + c, y0 + 7 - k) == expected);
+            }
+        }
+        CHECK_CH(cell_matches);
+        CHECK_CH(count_lit(gdp, x0 - 2, y0 + 8, x0 + 8, y0 + 10) == 0);
+        CHECK_CH(count_lit(gdp, x0 - 2, y0 - 3, x0 + 8, y0 - 1) == 0);
+        if (font_row(ch, 7) != 0)
+            ++descenders_seen;
+    }
+    CHECK(descenders_seen == 7); // , ; g j p q y
+
+    /* Explicit: 'g' puts its descender .###. on the origin row. */
+    {
+        ef9367_t gdp{};
+        init_with_font(&gdp, 0x11, 300, 60);
+        ef9367_write(&gdp, 0x20, 'g');
+        CHECK(!pixel_on(gdp, 300, 60));
+        CHECK(pixel_on(gdp, 301, 60) && pixel_on(gdp, 302, 60) &&
+              pixel_on(gdp, 303, 60));
+        CHECK(!pixel_on(gdp, 304, 60));
+    }
+
+#undef CHECK_CH
+#undef CHECK
+    return fails;
+}
+
+static int test_scaled_character_cell_rows()
+{
+    int fails = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++fails; } } while (0)
+
+    /* CSIZE 22h: each ROM dot is 2 x 2. A's top row .###. covers columns
+       x+2..x+7 on lines y+14 and y+15; the origin rows y, y+1 stay empty. */
+    {
+        ef9367_t gdp{};
+        init_with_font(&gdp, 0x22, 100, 40);
+        ef9367_write(&gdp, 0x20, 'A');
+        for (const int y : { 54, 55 }) {
+            CHECK(!pixel_on(gdp, 100, y) && !pixel_on(gdp, 101, y));
+            for (int x = 102; x <= 107; ++x)
+                CHECK(pixel_on(gdp, x, y));
+            CHECK(!pixel_on(gdp, 108, y) && !pixel_on(gdp, 109, y));
+        }
+        CHECK(!pixel_on(gdp, 100, 56) && !pixel_on(gdp, 104, 56));
+        CHECK(count_lit(gdp, 98, 38, 115, 41) == 0);
+        CHECK(gdp.x == 112 && gdp.y == 40);
+    }
+    /* 'g' at CSIZE 22h: the descender .###. covers lines y and y+1. */
+    {
+        ef9367_t gdp{};
+        init_with_font(&gdp, 0x22, 200, 40);
+        ef9367_write(&gdp, 0x20, 'g');
+        for (const int y : { 40, 41 }) {
+            CHECK(!pixel_on(gdp, 200, y) && !pixel_on(gdp, 201, y));
+            for (int x = 202; x <= 207; ++x)
+                CHECK(pixel_on(gdp, x, y));
+            CHECK(!pixel_on(gdp, 208, y));
+        }
+        CHECK(count_lit(gdp, 198, 36, 215, 39) == 0);
+    }
+
+#undef CHECK
+    return fails;
+}
+
+static int test_vertical_character_puts_last_rom_row_at_origin_column()
+{
+    int fails = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++fails; } } while (0)
+
+    /* Vertical writing rotates the cell: cell column c goes up (y + c) and
+       cell row r goes left (x - r). 'g' row 8 (.###.) is on column x, row 7
+       (....#) on column x - 1, and nothing is drawn right of the origin. */
+    ef9367_t gdp{};
+    init_with_font(&gdp, 0x11, 300, 100);
+    gdp.cr2 = 0x08;
+    ef9367_write(&gdp, 0x20, 'g');
+    CHECK(!pixel_on(gdp, 300, 100));
+    CHECK(pixel_on(gdp, 300, 101) && pixel_on(gdp, 300, 102) &&
+          pixel_on(gdp, 300, 103));
+    CHECK(!pixel_on(gdp, 300, 104));
+    CHECK(pixel_on(gdp, 299, 104));
+    CHECK(count_lit(gdp, 300, 100, 300, 104) == 3);
+    CHECK(count_lit(gdp, 301, 95, 310, 110) == 0);
+    CHECK(gdp.x == 300 && gdp.y == 106);
+
+#undef CHECK
+    return fails;
+}
+
+static int test_character_erase_and_timing()
+{
+    int fails = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d (ch=%c): %s\n", __FILE__, __LINE__, ch, #c); ++fails; } } while (0)
+
+    /* Drawing a character with the pen, then the same character at the same
+       origin with the eraser, leaves the cell empty; timing stays 6P x 8Q. */
+    for (const char ch : { 'A', 'g', 'y', ',' }) {
+        ef9367_t gdp{};
+        init_with_font(&gdp, 0x11, 400, 70);
+        ef9367_write(&gdp, 0x20, (uint8_t)ch);
+        CHECK(gdp.busy_ticks == 128u); // 48 CK * 8/3
+        CHECK(count_lit(gdp, 398, 68, 408, 79) > 0);
+        gdp.x = 400;
+        gdp.y = 70;
+        ef9367_command(&gdp, 0x01); // eraser
+        ef9367_write(&gdp, 0x20, (uint8_t)ch);
+        CHECK(count_lit(gdp, 398, 68, 408, 79) == 0);
+    }
+
+#undef CHECK
+    return fails;
+}
+
 } // namespace
 
 int main()
@@ -1240,6 +1439,11 @@ int main()
     fails += test_scroll_change_moves_existing_content();
     fails += test_display_mapping_covers_every_row();
     fails += test_scrlm_high_disables_scroll_mapping();
+    fails += test_character_cell_matches_datasheet_figure();
+    fails += test_every_character_uses_all_eight_rom_rows();
+    fails += test_scaled_character_cell_rows();
+    fails += test_vertical_character_puts_last_rom_row_at_origin_column();
+    fails += test_character_erase_and_timing();
 
     if (fails == 0) {
         std::printf("test_ef9367: all tests passed\n");
