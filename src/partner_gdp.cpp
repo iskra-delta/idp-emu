@@ -1316,7 +1316,7 @@ void partner_gdp::gdp_command(uint8_t cmd)
         if (terminal_)
             terminal_->reset();
         break;
-    case 0x05: // Partner ROM uses this as X-home / left edge
+    case 0x05: // X=Y=0; the text capture only tracks the column here
         text_col_ = 0;
         break;
     case 0x0D: // X=0
@@ -1409,16 +1409,10 @@ void partner_gdp::io_write(uint16_t port, uint8_t data)
     if (port == EF9367_CMD_PORT)
     {
         io_cnt_.ef_wr++;
-        const uint16_t y_before_command = ef9367_.y;
+        /* Command 05h resets X and Y to 0 (EF9367 datasheet), also on the
+           Partner: the boot ROM's intro text is therefore drawn at Y = 0,
+           the bottom of the screen, as on the real machine. */
         ef_bus_write(&ef9367_, (uint8_t)port, data, ef9367_pins_);
-        /* The Partner WF/G monitor ROM uses command 05h as X-home while
-           retaining the Y=100 baseline that it programs at 01C6h.  Applying
-           the bare EF9367 X+Y reset semantics here discards that baseline and
-           puts the oversized power-on title on the bottom edge.  Keep the
-           chip model's datasheet behaviour for direct users, but reproduce
-           the Partner ROM convention while its overlay is active. */
-        if (data == 0x05u && is_rom_enabled())
-            ef9367_.y = y_before_command;
         if (gdp_trace_enabled()) {
             std::fprintf(stderr,
                 "[gdp-ef] pc=%04x cmd=%02x x=%u y=%u dx=%u dy=%u chsz=%02x cr1=%02x cr2=%02x scroll=%02x\n",
