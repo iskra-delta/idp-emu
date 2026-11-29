@@ -136,6 +136,9 @@ void ef9367_command(ef9367_t *gdp, uint8_t cmd);
 bool ef9367_load_charset_rom(ef9367_t *gdp, const uint8_t *rom, uint32_t size);
 void ef9367_clear_framebuffers(ef9367_t *gdp);
 bool ef9367_read_current_pixel(const ef9367_t *gdp);
+/* Framebuffer row shown on display row 0..511 (top to bottom) for the
+   current format and board scroll offset. 1024x256 rows are shown twice. */
+int ef9367_display_row(const ef9367_t *gdp, int screen_row);
 
 #ifdef __cplusplus
 }
@@ -190,6 +193,21 @@ static inline bool _ef9367_pixel_address(const ef9367_t *gdp,
     const int fb_y = (base_fb_y - gdp->scroll_offset) & (fb_mod - 1);
     *pixel_address = (uint32_t)fb_y * 1024u + (uint32_t)x;
     return true;
+}
+
+/*
+    The Partner scroll adder offsets the DAD addresses for both drawing and
+    display, so the display mapping must undo exactly the offset that
+    _ef9367_pixel_address() applies: logical line y, drawn at framebuffer row
+    (top - y - s) mod lines, always appears on display line top - y. In
+    1024x256 each framebuffer row fills two display rows, and the offset and
+    wraparound are in framebuffer rows, not display rows.
+*/
+int ef9367_display_row(const ef9367_t *gdp, int screen_row) {
+    const int scroll = gdp->scroll_offset;
+    if (gdp->mode_512_lines)
+        return (screen_row - scroll) & 511;
+    return ((screen_row >> 1) - scroll) & 255;
 }
 
 static inline void _ef9367_set_px(ef9367_t *gdp, int x, int y, bool on) {

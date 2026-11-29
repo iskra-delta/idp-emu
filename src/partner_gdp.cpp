@@ -398,18 +398,8 @@ void partner_gdp::render_to(display &disp)
 
     if ((ef9367_.cr1 & 0x04u) == 0u) {
         const uint8_t *ef_page = ef9367_.fb[ef9367_.read_bank & 1u];
-        const int scroll = ef9367_.scroll_offset;
         for (int y = 0; y < 512; y++) {
-            int phys_src_y = y - scroll;
-            int src_y = 0;
-            if (ef9367_.mode_512_lines) {
-                phys_src_y &= 511;
-                src_y = phys_src_y;
-            } else {
-                if (phys_src_y < 0 || phys_src_y >= 512)
-                    continue;
-                src_y = phys_src_y >> 1;
-            }
+            const int src_y = ef9367_display_row(&ef9367_, y);
             const uint8_t *src = ef_page + (size_t)src_y * (1024u / 8u);
             for (int byte_x = 0; byte_x < 1024 / 8; ++byte_x) {
                 uint8_t bits = src[byte_x];

@@ -1008,6 +1008,208 @@ static int test_line_style_does_not_change_geometry_or_timing()
     return fails;
 }
 
+/* Select 1024x512 or 1024x256 and load the board scroll latch through the
+   same board inputs the Partner drives (FM0/FM1, SCROLL_LOAD, SCRLM). */
+static void set_format_and_scroll(ef9367_t* gdp, bool lines_512, int scroll,
+                                  bool scroll_enabled = true)
+{
+    uint64_t pins = EF9367_RESET | EF9367_SCROLL_LOAD;
+    if (lines_512)
+        pins |= EF9367_FM0 | EF9367_FM1;
+    if (!scroll_enabled)
+        pins |= EF9367_SCRLM;
+    EF9367_SET_DATA(pins, (uint8_t)scroll);
+    ef9367_set_board_inputs(gdp, pins);
+}
+
+static void plot_dot(ef9367_t* gdp, int x, int y)
+{
+    gdp->x = (uint16_t)x;
+    gdp->y = (uint16_t)y;
+    gdp->dx = 0;
+    gdp->dy = 0;
+    ef9367_command(gdp, 0x10); // zero-length vector writes one dot
+}
+
+/* Display rows (0..511, top to bottom) on which column x is lit. */
+static std::vector<int> displayed_rows_at(const ef9367_t& gdp, int x)
+{
+    std::vector<int> rows;
+    for (int screen_row = 0; screen_row < 512; ++screen_row) {
+        const int fb_row = ef9367_display_row(&gdp, screen_row);
+        const uint8_t byte = gdp.fb[gdp.read_bank & 1u][fb_row * 128 + x / 8];
+        if (byte & (1u << (x & 7)))
+            rows.push_back(screen_row);
+    }
+    return rows;
+}
+
+/* The display rows that show display line `line` (two rows in 1024x256). */
+static std::vector<int> rows_of_line(bool lines_512, int line)
+{
+    if (lines_512)
+        return { line };
+    return { 2 * line, 2 * line + 1 };
+}
+
+static constexpr int scroll_offsets[] = { 0, 1, 8, 37, 127, -1, -8, -128 };
+
+static int test_scrolled_drawing_lands_on_its_logical_line()
+{
+    int fails = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d (%s s=%d y=%d): %s\n", __FILE__, __LINE__, lines_512 ? "512" : "256", s, y, #c); ++fails; } } while (0)
+
+    /* Drawing and display apply the same scroll offset, so a dot drawn at
+       logical line y always appears on display line top - y. */
+    for (const bool lines_512 : { false, true }) {
+        const int lines = lines_512 ? 512 : 256;
+        for (const int s : scroll_offsets) {
+            for (const int y : { 0, 1, 100, lines - 2, lines - 1 }) {
+                ef9367_t gdp{};
+                ef9367_init(&gdp);
+                set_format_and_scroll(&gdp, lines_512, s);
+                pen_down(&gdp);
+                plot_dot(&gdp, 10, y);
+                CHECK(gdp.scroll_offset == s);
+                CHECK(displayed_rows_at(gdp, 10) ==
+                      rows_of_line(lines_512, lines - 1 - y));
+            }
+        }
+    }
+
+#undef CHECK
+    return fails;
+}
+
+static int test_scrolled_top_line_is_displayed_at_the_top()
+{
+    int fails = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++fails; } } while (0)
+
+    /* The reported game case: scroll down by 8 in 1024x256, then draw the
+       newly exposed line at the top. It must appear on display rows 0-1,
+       not near the bottom (rows 504-505 before the fix). */
+    ef9367_t gdp{};
+    ef9367_init(&gdp);
+    set_format_and_scroll(&gdp, false, 8);
+    pen_down(&gdp);
+    gdp.x = 0;
+    gdp.y = 255;
+    gdp.dx = 99;
+    gdp.dy = 0;
+    ef9367_command(&gdp, 0x10);
+
+    for (const int x : { 0, 50, 99 })
+        CHECK(displayed_rows_at(gdp, x) == std::vector<int>({ 0, 1 }));
+    CHECK(displayed_rows_at(gdp, 100).empty());
+
+#undef CHECK
+    return fails;
+}
+
+static int test_scroll_change_moves_existing_content()
+{
+    int fails = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d (%s s=%d y=%d): %s\n", __FILE__, __LINE__, lines_512 ? "512" : "256", s, y, #c); ++fails; } } while (0)
+
+    /* Content drawn unscrolled moves down by exactly s lines when the
+       offset changes, wrapping from the bottom edge to the top. */
+    for (const bool lines_512 : { false, true }) {
+        const int lines = lines_512 ? 512 : 256;
+        for (const int s : scroll_offsets) {
+            for (const int y : { 0, 3, 120, lines - 1 }) {
+                ef9367_t gdp{};
+                ef9367_init(&gdp);
+                set_format_and_scroll(&gdp, lines_512, 0);
+                pen_down(&gdp);
+                plot_dot(&gdp, 20, y);
+                set_format_and_scroll(&gdp, lines_512, s);
+                const int line = ((lines - 1 - y) + s) & (lines - 1);
+                CHECK(displayed_rows_at(gdp, 20) == rows_of_line(lines_512, line));
+            }
+        }
+    }
+
+    /* Explicit wrap: the bottom line (y = 0) scrolled down by 3 reaches
+       display line 2. */
+    {
+        const bool lines_512 = false;
+        const int s = 3;
+        const int y = 0;
+        ef9367_t gdp{};
+        ef9367_init(&gdp);
+        set_format_and_scroll(&gdp, lines_512, 0);
+        pen_down(&gdp);
+        plot_dot(&gdp, 30, y);
+        set_format_and_scroll(&gdp, lines_512, s);
+        CHECK(displayed_rows_at(gdp, 30) == std::vector<int>({ 4, 5 }));
+    }
+
+#undef CHECK
+    return fails;
+}
+
+static int test_display_mapping_covers_every_row()
+{
+    int fails = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d (%s s=%d): %s\n", __FILE__, __LINE__, lines_512 ? "512" : "256", s, #c); ++fails; } } while (0)
+
+    /* Every display row shows a valid framebuffer row; in 1024x256 each
+       framebuffer row fills two adjacent display rows, in 1024x512 one. */
+    for (const bool lines_512 : { false, true }) {
+        const int lines = lines_512 ? 512 : 256;
+        for (const int s : scroll_offsets) {
+            ef9367_t gdp{};
+            ef9367_init(&gdp);
+            set_format_and_scroll(&gdp, lines_512, s);
+            std::vector<int> uses((size_t)lines, 0);
+            bool in_range = true;
+            for (int screen_row = 0; screen_row < 512; ++screen_row) {
+                const int fb_row = ef9367_display_row(&gdp, screen_row);
+                if (fb_row < 0 || fb_row >= lines) {
+                    in_range = false;
+                    continue;
+                }
+                ++uses[(size_t)fb_row];
+                if (!lines_512 && (screen_row & 1))
+                    CHECK(fb_row == ef9367_display_row(&gdp, screen_row - 1));
+            }
+            CHECK(in_range);
+            bool even_coverage = true;
+            for (const int n : uses)
+                even_coverage = even_coverage && (n == 512 / lines);
+            CHECK(even_coverage);
+        }
+    }
+
+#undef CHECK
+    return fails;
+}
+
+static int test_scrlm_high_disables_scroll_mapping()
+{
+    int fails = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d (%s): %s\n", __FILE__, __LINE__, lines_512 ? "512" : "256", #c); ++fails; } } while (0)
+
+    for (const bool lines_512 : { false, true }) {
+        ef9367_t gdp{};
+        ef9367_init(&gdp);
+        set_format_and_scroll(&gdp, lines_512, 8, false);
+        CHECK(gdp.scroll_latch == 8);
+        CHECK(gdp.scroll_offset == 0);
+        bool unscrolled = true;
+        for (int screen_row = 0; screen_row < 512; ++screen_row) {
+            const int expected = lines_512 ? screen_row : screen_row / 2;
+            unscrolled = unscrolled &&
+                         (ef9367_display_row(&gdp, screen_row) == expected);
+        }
+        CHECK(unscrolled);
+    }
+
+#undef CHECK
+    return fails;
+}
+
 } // namespace
 
 int main()
@@ -1033,6 +1235,11 @@ int main()
     fails += test_patterned_oblique_vectors_always_plot_end_point();
     fails += test_small_vectors_follow_end_anchored_patterns();
     fails += test_line_style_does_not_change_geometry_or_timing();
+    fails += test_scrolled_drawing_lands_on_its_logical_line();
+    fails += test_scrolled_top_line_is_displayed_at_the_top();
+    fails += test_scroll_change_moves_existing_content();
+    fails += test_display_mapping_covers_every_row();
+    fails += test_scrlm_high_disables_scroll_mapping();
 
     if (fails == 0) {
         std::printf("test_ef9367: all tests passed\n");
