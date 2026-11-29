@@ -198,6 +198,11 @@ public:
     void deactivate_serial_mouse_input();
     bool has_serial_mouse_attached() const;
     bool has_logitech_mouse_attached() const;
+    // True when a guest mouse driver is using an attached serial mouse: it
+    // has raised DTR and RTS on the mouse's channel (Microsoft-style drivers
+    // power the mouse from those lines), or it has sent the mouse a byte in
+    // the current session (for example a Logitech prompt-mode poll).
+    bool serial_mouse_input_ready() const;
 
     struct debug_cpu_state {
         uint16_t af = 0;
@@ -362,6 +367,7 @@ private:
         uint64_t rx_bytes = 0;
         uint64_t session_generation = 0;
         uint64_t next_internal_squid_poll_tick = 0;
+        bool mouse_polled = false;   // guest sent the mouse a byte this session
         tcp_bridge_runtime tcp{};
     };
 

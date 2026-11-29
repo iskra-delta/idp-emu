@@ -1563,7 +1563,9 @@ bool gui::process_events(partner &emu, bool &paused, dbg_action &action)
     auto *gdp_keyboard = dynamic_cast<partner_gdp *>(&emu);
     const bool gdp_keyboard_model = gdp_keyboard != nullptr;
     const bool has_serial_mouse = emu.has_serial_mouse_attached();
-    bool mouse_driver_ready = false;
+    // A guest driver is using the mouse once it raises DTR and RTS or polls
+    // the mouse (VIGRED drives a Logitech mouse by polling alone).
+    const bool mouse_driver_ready = emu.serial_mouse_input_ready();
     uint64_t mouse_session_generation = 0;
     const std::array<partner::sio_port_id, 3> external_sio_ports = {
         partner::sio_port_id::sio1_b,
@@ -1578,8 +1580,6 @@ bool gui::process_events(partner &emu, bool &paused, dbg_action &action)
             kind != partner::sio_device_kind::mouse_logitech)
             continue;
         const auto status = emu.get_sio_port_status(port);
-        mouse_driver_ready = mouse_driver_ready ||
-            (status.dtr && status.rts);
         mouse_session_generation ^= status.session_generation +
             (uint64_t)static_cast<uint8_t>(port) *
                 0x9E3779B97F4A7C15ull;

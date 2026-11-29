@@ -590,6 +590,7 @@ void partner::reset_sio_device_runtime(sio_port_id port)
     rt.rx_bytes = 0;
     ++rt.session_generation;
     rt.next_internal_squid_poll_tick = 0;
+    rt.mouse_polled = false;
     cleanup_tcp_bridge(rt.tcp);
     if (sio_device_cfg_[sio_port_index(port)].kind ==
         sio_device_kind::internal_squid && internal_squid_ != nullptr)
@@ -615,6 +616,7 @@ void partner::reset_sio_device_session(sio_port_id port)
         runtime.mouse_accum_dx = 0;
         runtime.mouse_accum_dy = 0;
         ++runtime.session_generation;
+        runtime.mouse_polled = false;
         sio_modem_dirty_mask_ |= (uint8_t)(1u << index);
         request_sio_service();
         return;
@@ -1149,6 +1151,29 @@ bool partner::has_logitech_mouse_attached() const
     return false;
 }
 
+bool partner::serial_mouse_input_ready() const
+{
+    const std::array<sio_port_id, 3> ports = {
+        sio_port_id::sio1_b, sio_port_id::sio2_a, sio_port_id::sio2_b
+    };
+    for (sio_port_id port : ports)
+    {
+        const int idx = sio_port_index(port);
+        const auto kind = sio_device_cfg_[idx].kind;
+        if (kind != sio_device_kind::mouse_microsoft &&
+            kind != sio_device_kind::mouse_mousesystems &&
+            kind != sio_device_kind::mouse_logitech)
+            continue;
+        const auto [chip, channel] = resolve_sio_channel_const(port);
+        if (chip == nullptr)
+            continue;
+        const z80sio_channel_t &ch = chip->chn[channel];
+        if ((ch.dtr && ch.rts) || sio_device_runtime_[idx].mouse_polled)
+            return true;
+    }
+    return false;
+}
+
 bool partner::has_serial_mouse_attached() const
 {
     const std::array<sio_port_id, 3> ports = {
@@ -1500,6 +1525,10 @@ void partner::service_sio_device(sio_port_id port, z80sio_t *chip, int channel)
             }
         }
         ++rt.tx_bytes;
+        if (cfg.kind == sio_device_kind::mouse_microsoft ||
+            cfg.kind == sio_device_kind::mouse_mousesystems ||
+            cfg.kind == sio_device_kind::mouse_logitech)
+            rt.mouse_polled = true;
         if (cfg.kind == sio_device_kind::tcp_bridge)
         {
             /* Bytes shifted while the cable is unplugged are lost on real
