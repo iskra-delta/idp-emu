@@ -639,7 +639,7 @@ idp_mcp_server::captured_screen idp_mcp_server::capture_screen(
     int source_row_step = 1;
     if (!include_border) {
         if (auto *gdp = dynamic_cast<partner_gdp *>(&machine_)) {
-            // The AVDC text mode occupies the complete 1056x624 monitor
+            // The AVDC text mode occupies the complete 1080x624 monitor
             // raster. GDP graphics are centered within it at 1024x512, so
             // "border" means only the AVDC/GDP geometry difference.
             constexpr int graphics_width = 1024;

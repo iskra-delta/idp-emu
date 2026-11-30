@@ -13,6 +13,8 @@
 
 namespace {
 constexpr uint64_t PARTNER_HDD_SIZE = 1224ULL * 32 * 256;
+// The Partner has two floppy drives (0 and 1), always attached.
+constexpr int PARTNER_FLOPPY_DRIVES = 2;
 constexpr uint8_t FDC_INT_NEEDED = 1 << 0;
 constexpr uint8_t FDC_INT_REQUESTED = 1 << 1;
 constexpr uint8_t FDC_INT_SERVICED = 1 << 2;
@@ -588,6 +590,7 @@ void partner::reset_sio_device_runtime(sio_port_id port)
     rt.rx_bytes = 0;
     ++rt.session_generation;
     rt.next_internal_squid_poll_tick = 0;
+    rt.mouse_polled = false;
     cleanup_tcp_bridge(rt.tcp);
     if (sio_device_cfg_[sio_port_index(port)].kind ==
         sio_device_kind::internal_squid && internal_squid_ != nullptr)
@@ -613,6 +616,7 @@ void partner::reset_sio_device_session(sio_port_id port)
         runtime.mouse_accum_dx = 0;
         runtime.mouse_accum_dy = 0;
         ++runtime.session_generation;
+        runtime.mouse_polled = false;
         sio_modem_dirty_mask_ |= (uint8_t)(1u << index);
         request_sio_service();
         return;
@@ -1147,6 +1151,29 @@ bool partner::has_logitech_mouse_attached() const
     return false;
 }
 
+bool partner::serial_mouse_input_ready() const
+{
+    const std::array<sio_port_id, 3> ports = {
+        sio_port_id::sio1_b, sio_port_id::sio2_a, sio_port_id::sio2_b
+    };
+    for (sio_port_id port : ports)
+    {
+        const int idx = sio_port_index(port);
+        const auto kind = sio_device_cfg_[idx].kind;
+        if (kind != sio_device_kind::mouse_microsoft &&
+            kind != sio_device_kind::mouse_mousesystems &&
+            kind != sio_device_kind::mouse_logitech)
+            continue;
+        const auto [chip, channel] = resolve_sio_channel_const(port);
+        if (chip == nullptr)
+            continue;
+        const z80sio_channel_t &ch = chip->chn[channel];
+        if ((ch.dtr && ch.rts) || sio_device_runtime_[idx].mouse_polled)
+            return true;
+    }
+    return false;
+}
+
 bool partner::has_serial_mouse_attached() const
 {
     const std::array<sio_port_id, 3> ports = {
@@ -1394,6 +1421,11 @@ void partner::apply_sio_modem_inputs(uint64_t &bus_pins, sio_port_id port_a, sio
     if (dcd_b) bus_pins |= Z80SIO_DCDB;
 }
 
+uint64_t partner::sio_serial_clock_hz(sio_port_id) const
+{
+    return PARTNER_SIO_CLOCK_HZ;
+}
+
 void partner::service_sio_device(sio_port_id port, z80sio_t *chip, int channel)
 {
     if (!chip)
@@ -1493,6 +1525,10 @@ void partner::service_sio_device(sio_port_id port, z80sio_t *chip, int channel)
             }
         }
         ++rt.tx_bytes;
+        if (cfg.kind == sio_device_kind::mouse_microsoft ||
+            cfg.kind == sio_device_kind::mouse_mousesystems ||
+            cfg.kind == sio_device_kind::mouse_logitech)
+            rt.mouse_polled = true;
         if (cfg.kind == sio_device_kind::tcp_bridge)
         {
             /* Bytes shifted while the cable is unplugged are lost on real
@@ -1549,7 +1585,7 @@ void partner::service_sio_device(sio_port_id port, z80sio_t *chip, int channel)
 
     const uint8_t data = rt.rx_fifo.front();
     if (!z80sio_line_receive(chip, channel, data, tick_count,
-                             PARTNER_CPU_CLOCK_HZ, PARTNER_SIO_CLOCK_HZ))
+                             PARTNER_CPU_CLOCK_HZ, sio_serial_clock_hz(port)))
         return;
     rt.rx_fifo.pop_front();
     if (rt.rx_fifo.empty() &&
@@ -1580,7 +1616,8 @@ void partner::service_virtual_devices()
         if (z80sio_line_tx_busy(entry.chip, entry.channel) ||
             z80sio_line_rx_busy(entry.chip, entry.channel)) {
             z80sio_line_tick(entry.chip, entry.channel, tick_count,
-                             PARTNER_CPU_CLOCK_HZ, PARTNER_SIO_CLOCK_HZ);
+                             PARTNER_CPU_CLOCK_HZ,
+                             sio_serial_clock_hz(entry.port));
         }
         const int idx = sio_port_index(entry.port);
         if (sio_device_cfg_[idx].kind != sio_device_kind::none) {
@@ -1710,6 +1747,7 @@ void partner::load_disk(int drive, const std::string &path)
     }
 
     i8272_set_drive_ready(&fdc, drive, true);
+    i8272_set_drive_diskette(&fdc, drive, true);
     i8272_set_drive_media(&fdc, drive, disk.heads > 1, false, 1);
 }
 
@@ -1775,16 +1813,7 @@ bool partner::read_sector_cb(int drive, int c, int h, int r, int n,
 {
     auto *self = static_cast<partner *>(user);
     if (drive < 0 || drive >= I8272_MAX_DRIVES) return false;
-    int resolved_drive = drive;
-    if ((drive == 1) &&
-        self->disks_[1].data.empty() &&
-        !self->disks_[0].data.empty() &&
-        self->disks_[2].data.empty() &&
-        self->disks_[3].data.empty())
-    {
-        resolved_drive = 0;
-    }
-    const auto &disk = self->disks_[resolved_drive];
+    const auto &disk = self->disks_[drive];
     if (disk.data.empty()) return false;
 
     uint16_t sector_size = (n == 0) ? 128 : (128 << n);
@@ -1811,16 +1840,7 @@ bool partner::write_sector_cb(int drive, int c, int h, int r, int n,
 {
     auto *self = static_cast<partner *>(user);
     if (drive < 0 || drive >= I8272_MAX_DRIVES) return false;
-    int resolved_drive = drive;
-    if ((drive == 1) &&
-        self->disks_[1].data.empty() &&
-        !self->disks_[0].data.empty() &&
-        self->disks_[2].data.empty() &&
-        self->disks_[3].data.empty())
-    {
-        resolved_drive = 0;
-    }
-    auto &disk = self->disks_[resolved_drive];
+    auto &disk = self->disks_[drive];
     if (disk.data.empty()) return false;
 
     uint16_t sector_size = (n == 0) ? 128 : (128 << n);
@@ -2330,17 +2350,13 @@ void partner::tick()
 
 void partner::restore_drive_ready_flags()
 {
+    // Floppy drives 0 and 1 are always attached, so their READY input is
+    // active; an image only means a diskette is in the drive. A drive
+    // without a diskette gives no index pulses, like a real empty drive.
     for (int i = 0; i < I8272_MAX_DRIVES; i++) {
-        i8272_set_drive_ready(&fdc, i, !disks_[i].data.empty());
+        i8272_set_drive_ready(&fdc, i, i < PARTNER_FLOPPY_DRIVES);
+        i8272_set_drive_diskette(&fdc, i, !disks_[i].data.empty());
         i8272_set_drive_media(&fdc, i, disks_[i].heads > 1, false, 1);
-    }
-    if (disks_[1].data.empty() &&
-        !disks_[0].data.empty() &&
-        disks_[2].data.empty() &&
-        disks_[3].data.empty())
-    {
-        i8272_set_drive_ready(&fdc, 1, true);
-        i8272_set_drive_media(&fdc, 1, disks_[0].heads > 1, false, 1);
     }
 }
 

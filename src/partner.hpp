@@ -198,6 +198,11 @@ public:
     void deactivate_serial_mouse_input();
     bool has_serial_mouse_attached() const;
     bool has_logitech_mouse_attached() const;
+    // True when a guest mouse driver is using an attached serial mouse: it
+    // has raised DTR and RTS on the mouse's channel (Microsoft-style drivers
+    // power the mouse from those lines), or it has sent the mouse a byte in
+    // the current session (for example a Logitech prompt-mode poll).
+    bool serial_mouse_input_ready() const;
 
     struct debug_cpu_state {
         uint16_t af = 0;
@@ -314,6 +319,9 @@ protected:
     virtual bool get_ctc3_trigger_edge() const { return false; }
     // Expansion-card daisy device follows the motherboard FDC glue.
     virtual uint64_t clock_expansion_daisy_chain(uint64_t bus_pins) { return bus_pins; }
+    // Serial (RxC/TxC) clock feeding an SIO channel. The SIO's own x1/x16/x32/
+    // x64 divider then sets the line rate; 153.6 kHz at x16 is 9600 baud.
+    virtual uint64_t sio_serial_clock_hz(sio_port_id port) const;
 
     void restore_drive_ready_flags();
     void service_cpu_bus(uint64_t &pins);
@@ -359,6 +367,7 @@ private:
         uint64_t rx_bytes = 0;
         uint64_t session_generation = 0;
         uint64_t next_internal_squid_poll_tick = 0;
+        bool mouse_polled = false;   // guest sent the mouse a byte this session
         tcp_bridge_runtime tcp{};
     };
 

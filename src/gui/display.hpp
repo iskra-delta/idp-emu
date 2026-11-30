@@ -23,9 +23,10 @@ public:
         retro_cool = 5,
     };
 
-    // Partner GDP visible text raster:
-    // 132x26 chars at 8x12 => 1056x624.
-    static constexpr int FB_W = 1056;
+    // Partner GDP visible raster, in 24 MHz dot periods: the widest text
+    // mode is 80 columns x 9 dots at 16 MHz (1.5 periods per dot) => 1080;
+    // 132 x 8 dots at 24 MHz is 1056.  26 rows x 12 doubled lines => 624.
+    static constexpr int FB_W = 1080;
     static constexpr int FB_H = 624;
     static constexpr int COLS = 80;
     static constexpr int ROWS = 25;

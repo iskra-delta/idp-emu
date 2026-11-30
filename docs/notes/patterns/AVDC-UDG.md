@@ -32,24 +32,57 @@ display attribute = 04h
 The RAM address `1000h` is not the UDG base. The Partner-tested `idp-games`
 AVDC implementation uses `8 * 1024 + character * 16`, which is `2000h`.
 
-## Partner wiring detail
+## Bit order and dot stretch
 
-The UDG data path swaps D0 and D7. The swap applies only to writable character
-RAM, not to the fixed character ROM. If the bits of a source row are
-`abcdefgh` from D7 to D0, the visible row is affected by exchanging the two
-end bits. Either compensate when preparing the bytes or deliberately use rows
-whose D7 and D0 values match, as the example does.
+The UDG dot rules below were measured on a real Partner and recorded in the
+team Slack (channel `idp-udg-spec`, 2021-10-26, with the bit tests of
+2021-10-19). They differ from the fixed character ROM in three ways:
 
-There is a second consequence in nine-dot mode: schematic sheet 10/14 ties the
-CMAC D8 input to D7 so the fixed character ROM repeats its eighth displayed
-column as column nine. Combined with the UDG-only D0/D7 swap, writable
-characters repeat the wrong visual endpoint. This is a real board construction
-error and is emulated as built. It does not appear in 132-column mode, which
-uses eight dots per character and never shifts D8.
+1. The byte is mirrored. Bit 0 is the leftmost dot and bit 7 the rightmost
+   (the character ROM shows bit 7 leftmost).
+2. Every lit dot is stretched one dot to the right, and this cannot be turned
+   off. The first eight dots are therefore `reverse(x | x << 1)`. This is
+   most likely the screen-wide dot stretch of port 32h bit 0 (user manual,
+   Appendix D), which the firmware always sets for 80 columns; on a UDG it
+   applies whatever that bit says, and only once.
+3. In nine-dot mode (normally 80 columns) the ninth column repeats the first,
+   leftmost dot (bit 0). In 132-column mode (eight dots) there is no ninth
+   column.
 
-Attribute bit 3 (`08h`) is not another UDG-select bit. It drives the CMAC
-`DOTS` input, which is sampled for a complete scan line and stretches dots
-across that line.
+```text
+data 00010001 (11h), eight dots:  11001100
+data 00010001 (11h), nine dots:   110011001
+
+nine-dot rows measured for data 1 to 5:
+  01h  110000001
+  02h  011000000
+  03h  111000001
+  04h  001100000
+  05h  111100001
+```
+
+The stretch never discards a bit: each set bit lights its own dot and the dot
+to its right, so adjacent set bits make longer runs (`03h` lights three dots).
+Every lit run is therefore at least two dots wide, while a gap can be a single
+dot (bits 0 and 3, `09h`, show as `11011000`).
+
+In practice a UDG cell has four independent two-dot pixels across, on bits 0,
+2, 4 and 6. The Partner-tested `idp-games` Frogger (`src/frogger/frogger.c`)
+draws this way: art pixel `k` of a cell is bit `2k`, and its glyph bytes
+reproduce the source art in `src/frogger/gfx` only with bit 0 leftmost. Its
+first truck tile, for example, has the art rows `..XX`, `..X.` and `.XXX` and
+the bytes `50h`, `10h` and `54h`. If you draw glyphs MSB-first, as for most
+other systems, reverse the bits of every byte before writing it.
+
+Not yet known: whether the stretch of the last dot in a UDG cell carries into
+the first dot of the next cell. The emulator keeps the UDG stretch inside the
+cell. The board-level cause of the mirroring and the bit-0 repeat is not
+established either.
+
+Attribute bit 3 (`08h`) is not another UDG-select bit. The user manual
+(Appendix D) calls it "protect"; it does not affect the display. Dot stretch
+for ROM characters is port 32h bit 0. (An earlier note had attribute bit 3
+driving the CMAC `DOTS` input; the manual supersedes it.)
 
 ## Ports and commands
 
@@ -178,8 +211,8 @@ wait_ready:
         jr      z,wait_ready
         ret
 
-; Eight visible rows followed by eight blank rows. D7 equals D0 in every
-; nonblank byte, so the Partner's D0/D7 wiring swap leaves this face intact.
+; Eight visible rows followed by eight blank rows. Every row is symmetric,
+; so the face looks the same whichever end of the byte is drawn first.
 glyph:
         .db     0x3C,0x42,0xA5,0x81
         .db     0xA5,0x99,0x42,0x3C
@@ -207,8 +240,10 @@ before the firmware has initialized and enabled the GDP text display.
 - A normal ROM character appears: the display-cell attribute is missing bit 2.
 - The wrong glyph or no glyph appears: the data was written at `1000h` or the
   character-code factor of 16 was omitted.
-- The two edge pixels are reversed: the source rows did not account for the
-  Partner D0/D7 swap.
+- The glyph appears mirrored left to right: the source rows were prepared
+  MSB-first. On the Partner, UDG bit 0 is the leftmost dot.
+- Lines look thicker than designed, or single dots appear as pairs: every lit
+  UDG dot is stretched one dot to the right. Draw on bits 0, 2, 4 and 6.
 - Only part of the character is stable after a mode change: fewer than all 16
   row bytes were initialized.
 - The program hangs in `wait_access`: the AVDC display is not running.

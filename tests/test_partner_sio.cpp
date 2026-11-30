@@ -376,6 +376,38 @@ int main()
     CHECK(logitech_emu->get_sio_port_status(
         partner::sio_port_id::sio1_b).pending_rx_bytes == 59u);
 
+    // A guest mouse driver is using the mouse once it raises DTR and RTS
+    // (Microsoft-style power) or sends the mouse a byte (VIGRED polls a
+    // Logitech mouse without raising either line).
+    partner::sio_device_config logitech;
+    logitech.kind = partner::sio_device_kind::mouse_logitech;
+    auto ready_emu = make_emu();
+    CHECK(ready_emu->set_sio_device_config(partner::sio_port_id::sio1_b, logitech));
+    CHECK(!ready_emu->serial_mouse_input_ready());
+    configure_9600_8n1(*ready_emu);
+    CHECK(!ready_emu->serial_mouse_input_ready());
+    ready_emu->io_write(0xDA, 'D');           // Logitech prompt-mode poll
+    for (int i = 0; i < 50000; ++i)
+        ready_emu->tick();
+    CHECK(ready_emu->get_sio_port_status(partner::sio_port_id::sio1_b).tx_bytes >= 1u);
+    CHECK(ready_emu->serial_mouse_input_ready());
+    // A guest channel reset starts a new mouse session.
+    configure_9600_8n1(*ready_emu);
+    CHECK(!ready_emu->serial_mouse_input_ready());
+
+    auto lines_emu = make_emu();
+    CHECK(lines_emu->set_sio_device_config(partner::sio_port_id::sio1_b, logitech));
+    configure_9600_8n1(*lines_emu);
+    lines_emu->io_write(0xDB, 0x05);
+    lines_emu->io_write(0xDB, 0xEA);          // DTR, TX enable, 8-bit, RTS
+    CHECK(lines_emu->serial_mouse_input_ready());
+
+    auto none_emu = make_emu();
+    configure_9600_8n1(*none_emu);
+    none_emu->io_write(0xDB, 0x05);
+    none_emu->io_write(0xDB, 0xEA);
+    CHECK(!none_emu->serial_mouse_input_ready());  // no mouse attached
+
 #undef CHECK
     if (failures == 0) {
         std::puts("test_partner_sio: all tests passed");

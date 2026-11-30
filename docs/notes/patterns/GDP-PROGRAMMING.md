@@ -30,16 +30,28 @@ define emulation rules that match ROM behavior.
 - EF framebuffer memory per page is 64 KiB (`1024 * 512 / 8`).
 - At `1024x256`, only half of the 64 KiB page (32 KiB worth of logical lines) is
   actively used for visible source data at any one time; the rest may contain stale data.
-- Scroll is always a window over the full 64 KiB page memory.
-  - In `1024x512`, wrap is visible: lines that move past the top reappear at the bottom.
-  - In `1024x256`, wrap over 64 KiB still exists electrically, but is usually not visible
-    because half of the page is outside the active low-resolution source region.
+- Scroll is a line offset within the lines in use, and it wraps in both formats:
+  - In `1024x512`, the offset wraps within the 512 lines of the page.
+  - In `1024x256`, the offset wraps within the 256 lines in use (32 KiB).
+  - In both, lines that leave one edge of the screen reappear at the other.
 - ROM startup normally uses page 0; page switching exists in hardware but is not
   used by current boot paths.
 - GDP external scroll latch (`port 0x36`) is board-level glue, not an EF internal register.
-- Scroll is in **physical scanlines**.
-  - `scroll=0`: output starts at raster row 0
-  - `scroll=1`: output starts at raster row 1 (screen appears moved up by one line)
+- Scroll is in **physical scanlines**: in the emulator one latch step is one
+  stored line in both formats (one 1024x512 line, or one 1024x256 line shown
+  on two display rows). For `1024x512` this is not confirmed (see ToDo).
+- The same offset `s` applies to drawing and display, so they cancel out:
+  - Drawing puts logical line `y` in framebuffer row `(top - y - s) mod lines`
+    (`top` = 511 or 255, `lines` = 512 or 256).
+  - Display row `Y` (0..511, top to bottom) shows framebuffer row
+    `(Y - s) mod 512` in `1024x512`, and `((Y / 2) - s) mod 256` in `1024x256`
+    (`ef9367_display_row()`).
+  - Anything drawn at logical line `y` therefore appears on display line
+    `top - y` whatever the offset; changing the offset moves existing content
+    by the change, in whole lines.
+  - In the emulator, increasing the latch moves existing content down. A
+    1024x256 game that draws the newly exposed line at the top after scrolling
+    down behaves this way (IDP-6); the direction is not confirmed on hardware.
 - Partner startup behavior suggests the board-level scroll latch affects where GDP
   writes land in page memory, not only final scanout.
   - This matches the ROM newline path: it updates `0x36`, then issues a GDP
@@ -60,8 +72,10 @@ define emulation rules that match ROM behavior.
 - In `1024x512` mode:
   - scanout wraps across 512 lines.
 - In `1024x256` mode:
-  - each logical line is doubled vertically on write/render;
-  - do not force visible wrap into inactive half-lines as if the full 512-line source were active.
+  - each logical line is stored once and doubled vertically on render;
+  - scanout wraps across 256 lines, matching where scrolled drawing lands.
+    The display must undo the offset in stored lines, not in doubled display
+    rows, or scrolled drawing appears in the wrong place (IDP-6).
 - Do not silently clear EF pages at startup unless commanded; startup state can be dirty.
 - GDP clear screen clears entire GDP page 64KB regardless of resolution, 
   but only one page,not both, only the write page
@@ -79,7 +93,8 @@ define emulation rules that match ROM behavior.
 ## Current Emulator Status
 
 - EF mode select from GDP PIO bits 3/4 is implemented.
-- EF low-resolution vertical doubling is implemented in pixel write path.
+- EF low-resolution vertical doubling is implemented in the renderer; the
+  pixel write path stores 256 lines.
 - Scroll latch `0x36` is currently modeled as a board-level write offset that
   matches Partner ROM startup behavior more closely than a pure scanout offset.
 - EF read/write bank selection from GDP PIO (`RBNK`/`WRNK`) is implemented.
@@ -97,18 +112,23 @@ define emulation rules that match ROM behavior.
 - Clearing one plane does not imply clearing the other.
 - Pixel intensity is additive in composition terms; a pixel driven by both AVDC
   and GDP appears brighter than a pixel driven by only one plane.
-- The emulator composes both planes in a `1056x624` monitor canvas. This is a
-  render-space convention, not a fixed AVDC register geometry. The observed
-  132-column runtime mode uses 132 characters by 8 dots; the ROM's
+- The emulator composes both planes in a `1080x624` monitor canvas. This is a
+  render-space convention, not a fixed AVDC register geometry. The 80-column
+  mode uses 80 characters by 9 dots at 16 MHz (1080 canvas pixels); the
+  132-column runtime mode uses 132 characters by 8 dots at 24 MHz (1056
+  pixels, centered); the ROM's
   `IR0=0xD0` selects 11 AVDC scan lines per active character row.
 - The GDP raster is smaller (`1024x512`) and is centered inside the full
-  `1056x624` monitor raster.
+  `1080x624` monitor raster, at x = 28.
 
 ## ToDo
 
 - Validate GDP scroll phase against hardware captures for both resolutions:
   - `1024x512`: wrap at 512 lines must be visibly correct.
-  - `1024x256`: verify practical non-wrapping visible behavior against ROM traces.
+  - `1024x256`: wrap at 256 lines must be visibly correct (emulated since IDP-6).
+  - Confirm the scroll direction (does increasing the latch move the picture
+    down?), whether the latch is signed, and the line step in `1024x512`
+    against the GDP card schematic or the real machine.
 - Confirm whether Partner GDP really applies scroll only to scanout, or whether
   board glue also biases GDP write addresses into video RAM. The current
   emulator uses the latter model because it matches the ROM boot banner and

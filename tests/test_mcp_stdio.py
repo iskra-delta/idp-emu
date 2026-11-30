@@ -364,12 +364,12 @@ def main():
             raise AssertionError(f"bad GDP AVDC text metadata: {gdp_text}")
 
         expected_geometry = {
-            9: (1056, 624, True),
+            9: (1080, 624, True),
             10: (1024, 512, False),
-            11: (1056, 624, True),
+            11: (1080, 624, True),
             12: (1024, 512, False),
             16: (1024, 256, False),
-            17: (1056, 624, True),
+            17: (1080, 624, True),
         }
         for message_id, (width, height, include_border) in expected_geometry.items():
             info = structured(gdp_replies, message_id)
@@ -399,14 +399,14 @@ def main():
         for full_id, active_id in ((9, 10), (17, 16)):
             full_width, _, full_pixels = screen_pngs[full_id]
             _, _, active_pixels = screen_pngs[active_id]
-            full_offset = (56 * full_width + 16) * 3
+            full_offset = (56 * full_width + (full_width - 1024) // 2) * 3
             if active_pixels[:3] == b"\x00\x00\x00":
                 raise AssertionError("GDP borderless image lost logical pixel (0, 0)")
             if active_pixels[:3] != full_pixels[full_offset:full_offset + 3]:
                 raise AssertionError(
                     "GDP borderless image does not begin at logical pixel (0, 0)")
 
-        for path, expected in ((gdp_full_path, (1056, 624)),
+        for path, expected in ((gdp_full_path, (1080, 624)),
                                (gdp_active_path, (1024, 512))):
             with open(path, "rb") as screenshot:
                 dimensions = png_dimensions(screenshot.read())

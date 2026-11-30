@@ -58,18 +58,22 @@ int main()
                 "ROM did not emit the Partner banner");
     ok &= check(banner.find("TESTING MEMORY") != std::string::npos,
                 "ROM did not reach its memory test");
-    ok &= check(emu.get_ef9367().y == 100u,
-                "Partner ROM lost its programmed Y=100 text baseline");
+    // The ROM sets Y = 100 (01C6h) but then sends EF9367 command 05h, which
+    // resets X and Y to 0 (datasheet), before drawing each text line.
+    ok &= check(emu.get_ef9367().y == 0u,
+                "EF9367 command 05h did not reset Y");
 
     auto frame = std::make_unique<display>();
     emu.render_to(*frame);
-    const size_t banner_band = lit_pixels(*frame, 180, 420);
-    const size_t old_bottom_band = lit_pixels(*frame, 420, display::FB_H);
+    // Drawn at Y = 0, the intro text sits at the bottom of the screen, as
+    // on the real machine: below display row 420 of 624, not in the middle.
+    const size_t banner_band = lit_pixels(*frame, 420, display::FB_H);
+    const size_t middle_band = lit_pixels(*frame, 180, 420);
     const size_t total_pixels = lit_pixels(*frame, 0, display::FB_H);
     ok &= check(banner_band > 20000u,
-                "rendered banner is absent from its Y=100 screen band");
-    ok &= check(banner_band > old_bottom_band,
-                "rendered banner regressed to the bottom edge");
+                "rendered banner is absent from the bottom of the screen");
+    ok &= check(banner_band > middle_band,
+                "rendered banner moved up into the middle of the screen");
     ok &= check(total_pixels >= banner_band,
                 "rendered banner pixel accounting is inconsistent");
 

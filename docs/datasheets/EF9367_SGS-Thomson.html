@@ -1,0 +1,1063 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EF9367 GDP Datasheet</title>
+<style>
+  :root {
+    --bg: #fbfaf7; --fg: #1d1d1b; --muted: #5d5b55; --rule: #d9d6cf;
+    --code-bg: #efece5; --accent: #2f5d8a; --scan-bg: #fff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #1a1a19; --fg: #e8e6e1; --muted: #a29f97; --rule: #3a3936;
+      --code-bg: #2a2927; --accent: #8db8e3; --scan-bg: #e8e6e1;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #1a1a19; --fg: #e8e6e1; --muted: #a29f97; --rule: #3a3936;
+    --code-bg: #2a2927; --accent: #8db8e3; --scan-bg: #e8e6e1;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 1400px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 1.7rem; margin: 0 0 .3rem; }
+  h2 { font-size: 1.25rem; margin: 0 0 .8rem; padding-top: .4rem; }
+  h3 { font-size: 1.05rem; margin: 1.3rem 0 .4rem; }
+  h4 { font-size: .98rem; margin: 1rem 0 .3rem; }
+  p, ul, ol, table { margin: 0 0 .8rem; }
+  a { color: var(--accent); }
+  code { background: var(--code-bg); padding: 0 .25em; border-radius: 3px; font-size: .92em; }
+  .ov { text-decoration: overline; }
+  .intro { color: var(--muted); max-width: 70ch; }
+  nav.toc { columns: 2 260px; margin: 1rem 0 2rem; font-size: .95rem; }
+  nav.toc a { display: block; padding: 1px 0; }
+  section.page {
+    border-top: 1px solid var(--rule); padding: 24px 0;
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 520px); gap: 28px;
+    align-items: start;
+  }
+  .pno { color: var(--muted); font-weight: normal; font-size: .9rem; margin-left: .4rem; }
+  figure.scan { margin: 0; position: sticky; top: 12px; }
+  figure.scan img {
+    width: 100%; height: auto; display: block; background: var(--scan-bg);
+    border: 1px solid var(--rule);
+  }
+  figure.scan figcaption { font-size: .82rem; color: var(--muted); margin-top: 4px; }
+  table { border-collapse: collapse; font-size: .92rem; display: block; overflow-x: auto; max-width: 100%; }
+  th, td { border: 1px solid var(--rule); padding: 3px 7px; text-align: left; vertical-align: top; }
+  th { background: var(--code-bg); }
+  td.c, th.c { text-align: center; }
+  .note { color: var(--muted); font-size: .92rem; }
+  @media (max-width: 900px) {
+    section.page { grid-template-columns: 1fr; }
+    figure.scan { position: static; }
+  }
+</style>
+</head>
+<body>
+<main>
+<h1>EF9367 Graphic Display Processor (GDP)</h1>
+<p class="intro">Transcription of the SGS-Thomson datasheet <code>EF9367_SGS-Thomson.pdf</code>
+(31 scanned pages: datasheet pages 6-49 to 6-79; the PDF has the 6-49 cover page last). Each section has the transcribed
+text next to the original page scan; click a scan to open it full size. Diagrams and
+timing charts are described in words, so the scan is the reference for exact details.
+Active-low (overlined) signal names are shown with an overline, e.g. <span class="ov">DW</span>.
+Hexadecimal values, subscripted 16 in the original, are written with an <code>h</code> suffix.</p>
+
+<nav class="toc" aria-label="Pages">
+<a href="#p6-49">6-49 — EF9367 Graphic Display Processor — advance information</a>
+<a href="#p6-50">6-50 — Block diagram</a>
+<a href="#p6-51">6-51 — General description, ratings, static characteristics</a>
+<a href="#p6-52">6-52 — Dynamic operating conditions</a>
+<a href="#p6-53">6-53 — Bus, clock and light pen timing</a>
+<a href="#p6-54">6-54 — Pin description</a>
+<a href="#p6-55">6-55 — Pin functions: power, clock, sync, addressing</a>
+<a href="#p6-56">6-56 — Pin functions: memory control, bus, light pen</a>
+<a href="#p6-57">6-57 — Register description</a>
+<a href="#p6-58">6-58 — CMD, STATUS, XLP and YLP registers</a>
+<a href="#p6-59">6-59 — System operating principle: display memory configuration</a>
+<a href="#p6-60">6-60 — DAD and MSL output status tables; displayable formats</a>
+<a href="#p6-61">6-61 — Interlaced scanning formats</a>
+<a href="#p6-62">6-62 — Memory operation sequence along one frame</a>
+<a href="#p6-63">6-63 — Frame sequence — 525 line synchronization</a>
+<a href="#p6-64">6-64 — Frame sequence — 625 line synchronization</a>
+<a href="#p6-65">6-65 — Composite sync around frame sync; detailed line diagram</a>
+<a href="#p6-66">6-66 — Hardwired write processor operation in display memory</a>
+<a href="#p6-67">6-67 — Example: plotting a dotted vector</a>
+<a href="#p6-68">6-68 — Character and symbol generator; use of light pen circuitry</a>
+<a href="#p6-69">6-69 — Light pen (cont.), screen blanking, memory access, interrupts</a>
+<a href="#p6-70">6-70 — Table 1 — Register address; Table 2 — Command register</a>
+<a href="#p6-71">6-71 — Other registers; types of character orientations</a>
+<a href="#p6-72">6-72 — CSIZE, X/Y and XLP/YLP register layouts</a>
+<a href="#p6-73">6-73 — ASCII character generator (5 × 8 matrix)</a>
+<a href="#p6-74">6-74 — Example of a monochrome application: 512 × 512 or 416 × 512</a>
+<a href="#p6-75">6-75 — Example of a color application: 208 × 512 or 256 × 512</a>
+<a href="#p6-76">6-76 — Example of a monochrome, multipage application: 512 × 1024 or 416 × 1024</a>
+<a href="#p6-77">6-77 — Example of a monochrome, multipage application: 512 × 640 or 416 × 640</a>
+<a href="#p6-78">6-78 — MUX command law; PROM coding principles</a>
+<a href="#p6-79">6-79 — Physical dimensions</a>
+</nav>
+
+<section class="page" id="p6-49">
+<div class="text">
+<h2>EF9367 Graphic Display Processor — advance information<span class="pno">6-49</span></h2>
+<p class="note">Thomson Components – Mostek. This cover page is the last page of the scanned PDF.</p>
+<p><strong>MOS</strong> (N-channel, silicon-gate) graphic display processor (GDP).</p>
+<p>This GDP is a true high resolution graphic display processor, which contains all the functions required to process vector generation at a very high speed and to generate all the timing signals required for interfacing interlaced or non interlaced video data on a raster scan CRT display compatible with 525 line or the CCIR 625 line standards.</p>
+<p>The GDP's main features are:</p>
+<ul>
+<li>Selectable resolutions in black and white or color:<br>Vertical resolution: 525 line monitor (208 or 416), 625 line monitor (256 or 512).<br>Horizontal resolution: 256, 320*, 384*, 512, 640*, 768*, 1024, full screen. (*) with external PROM.</li>
+<li>High speed vector plot well suited to animation – 4 types of lines.</li>
+<li>Multiplexed address and refresh for 16K or 64K dynamic RAMs.</li>
+<li>No limitation on the number of selectable memory planes (colors, grey levels or any other attributes)</li>
+<li>Multipage application capability</li>
+<li>On-chip full ASCII character generator (96) – maximum alphanumeric screen density: 170 × 57 – programmable sizes and orientations</li>
+<li>Direct interfacing with the monitor through the composite synchro and blanking signals</li>
+<li>Automatic allocation of display memory in refresh, write, dump, and display cycles</li>
+<li>Light pen registers and control signals</li>
+<li>Three types of interrupt requests</li>
+<li>Fully static design</li>
+<li>TTL compatible I/O</li>
+<li>Single +5 volt supply.</li>
+</ul>
+<h3>Case</h3>
+<p>CB-182, 40 pins: C suffix ceramic package, P suffix plastic package.</p>
+<h3>Typical application</h3>
+<p class="note">Diagram: a processor on an address bus (A.B) and data bus (D.B) connected to the GDP and to exchange registers; the GDP addresses display memory planes 1 to n (up to 512 × 1024 pixels/plane), whose outputs go to video shift registers and video logic producing the video outputs for the CRT; the GDP also supplies composite synchro, vertical blanking and high speed timing, and receives the light pen input.</p>
+<h3>Pin assignment</h3>
+<table>
+<tr><th>Pin</th><th>Signal</th><th>Pin</th><th>Signal</th></tr>
+<tr><td>1</td><td>CK</td><td>40</td><td>V<sub>CC</sub></td></tr>
+<tr><td>2</td><td>DAD5</td><td>39</td><td>DAD1</td></tr>
+<tr><td>3</td><td>DAD4</td><td>38</td><td>DAD2</td></tr>
+<tr><td>4</td><td>DAD3</td><td>37</td><td>DAD0</td></tr>
+<tr><td>5</td><td>DAD6</td><td>36</td><td>MSL1</td></tr>
+<tr><td>6</td><td>MSL0</td><td>35</td><td>MSL3</td></tr>
+<tr><td>7</td><td>MSL2</td><td>34</td><td>SYNC</td></tr>
+<tr><td>8</td><td>FMAT</td><td>33</td><td>D0</td></tr>
+<tr><td>9</td><td>A0</td><td>32</td><td>D1</td></tr>
+<tr><td>10</td><td>A1</td><td>31</td><td>D2</td></tr>
+<tr><td>11</td><td>A2</td><td>30</td><td>D3</td></tr>
+<tr><td>12</td><td>A3</td><td>29</td><td>D4</td></tr>
+<tr><td>13</td><td><span class="ov">IRQ</span></td><td>28</td><td>D5</td></tr>
+<tr><td>14</td><td><span class="ov">DW</span></td><td>27</td><td>D6</td></tr>
+<tr><td>15</td><td>DIN</td><td>26</td><td>D7</td></tr>
+<tr><td>16</td><td>VB</td><td>25</td><td>BLK</td></tr>
+<tr><td>17</td><td><span class="ov">E</span></td><td>24</td><td><span class="ov">MW</span></td></tr>
+<tr><td>18</td><td>R/<span class="ov">W</span></td><td>23</td><td>WO</td></tr>
+<tr><td>19</td><td>X9</td><td>22</td><td><span class="ov">ALL</span></td></tr>
+<tr><td>20</td><td>V<sub>SS</sub></td><td>21</td><td>LPCK</td></tr>
+</table>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-49.png"><img src="EF9367_SGS-Thomson/6-49.png" alt="Page 6-49: cover page, features and pin assignment" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-49</figcaption></figure>
+</section>
+
+<section class="page" id="p6-50">
+<div class="text">
+<h2>Block diagram<span class="pno">6-50</span></h2>
+<p>The block diagram shows these blocks and connections:</p>
+<ul>
+<li><strong>Buffers</strong> for the data bus <code>D0</code>–<code>D7</code>, connected to the internal bus and controlled by <span class="ov">E</span> and R/<span class="ov">W</span>.</li>
+<li><strong>Decoding and control</strong>, containing the CMD, STATUS, CTRL1 and CTRL2 registers. Inputs: <span class="ov">E</span>, R/<span class="ov">W</span>, A0–A3. Output through a buffer: <span class="ov">IRQ</span>. It drives the vector generator, the character generator, the X/Y registers and the synchro and display controller.</li>
+<li><strong>Vector generator</strong>, containing the DELTAX and DELTAY registers.</li>
+<li><strong>Character generator</strong>, containing the CSIZE register.</li>
+<li><strong>X and Y registers</strong>, fed by the vector and character generators and the internal bus.</li>
+<li><strong>Light pen control</strong>, containing the XLP and YLP registers; input LPCK.</li>
+<li><strong>Synchro and display controller</strong>; inputs WO, FMAT, CK.</li>
+<li><strong>Address controller and buffers</strong>; outputs MSL0–MSL3, X9, DAD0–DAD6.</li>
+<li><strong>Buffers</strong> for <span class="ov">DW</span> and DIN.</li>
+<li><strong>Buffers</strong> for SYNC, BLK, <span class="ov">MW</span>, <span class="ov">ALL</span>, VB.</li>
+</ul>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-50.png"><img src="EF9367_SGS-Thomson/6-50.png" alt="Page 6-50: block diagram" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-50</figcaption></figure>
+</section>
+
+<section class="page" id="p6-51">
+<div class="text">
+<h2>General description, ratings, static characteristics<span class="pno">6-51</span></h2>
+<h3>General description</h3>
+<p>Developed using NMOS technology, the GDP is an intelligent raster scan video display controller, fully programmable via an eight-bit microprocessor bus. Besides all the timing logic functions required to generate the video, sync and blanking signals, the GDP includes two hardwired display processors: a vector and a character generator.</p>
+<p>This unique feature allows an ultrafast screen writing speed (the 1024 dot diagonal may be written in less than 1.4 ms) at almost no microprocessor processing cost.</p>
+<p>The GDP is particularly well-suited to all applications in which the display memory is not directly addressed by the MPU. This feature allows a total asynchronism between the MPU and the GDP memory cycles and preserves the whole MPU memory addressing space.</p>
+<p>Nevertheless, where direct exchange between the microprocessor and the memory is necessary, the on-chip allocation controller will allow this exchange without display interference.</p>
+<p>The GDP is programmable using 11 internal registers occupying 16 consecutive addresses. These registers can also be modified by the GDP's hardwired processors while a command is being executed.</p>
+<p>Note: A summary of data codes and registers is given in the <strong>Register address table</strong>. Hexadecimal values are subscripted 16 and the register bits are numbered as follows: MSB 7 6 5 4 3 2 1 0 LSB.</p>
+<h3>Maximum ratings</h3>
+<table>
+<tr><th>Rating</th><th>Symbol</th><th>Value</th><th>Unit</th></tr>
+<tr><td>Supply voltage</td><td>V<sub>CC</sub></td><td>−0.3 to +7.0</td><td>V</td></tr>
+<tr><td>Input voltage</td><td>V<sub>in</sub></td><td>−0.3 to +7.0</td><td>V</td></tr>
+<tr><td>Operating temperature</td><td>T<sub>A</sub></td><td>0 to +70</td><td>°C</td></tr>
+<tr><td>Storage temperature</td><td>T<sub>stg</sub></td><td>−55 to +150</td><td>°C</td></tr>
+</table>
+<p>The GDP inputs are protected against high static voltages and electric fields; nevertheless, normal precautions should be taken to avoid voltages above the limit values on this high impedance circuit.</p>
+<h3>Static electrical characteristics</h3>
+<p class="note">V<sub>CC</sub> = 5 V ± 5 %, V<sub>SS</sub> = 0, T<sub>A</sub> = 0 to 70 °C unless otherwise noted.</p>
+<table>
+<tr><th>Characteristic</th><th>Symbol</th><th>Min</th><th>Typ</th><th>Max</th><th>Unit</th></tr>
+<tr><td>Input high voltage except CK</td><td>V<sub>IH</sub></td><td>V<sub>SS</sub> + 2.2</td><td>–</td><td>V<sub>CC</sub></td><td>V</td></tr>
+<tr><td>Input high voltage CK</td><td>V<sub>IHCK</sub></td><td>V<sub>SS</sub> + 3.5</td><td>–</td><td>V<sub>CC</sub></td><td>V</td></tr>
+<tr><td>Input low voltage</td><td>V<sub>IL</sub></td><td>V<sub>SS</sub> − 0.3</td><td>–</td><td>V<sub>SS</sub> + 0.8</td><td>V</td></tr>
+<tr><td>Input leakage current (V<sub>in</sub> = 0 to 5.25 V, V<sub>CC</sub> = max)</td><td>I<sub>in</sub></td><td>–</td><td>1.0</td><td>2.5</td><td>µA</td></tr>
+<tr><td>Output high voltage (I<sub>load</sub> = −100 µA, V<sub>CC</sub> = min)</td><td>V<sub>OH</sub></td><td>V<sub>SS</sub> + 2.4</td><td>–</td><td>–</td><td>V</td></tr>
+<tr><td>Output low voltage (I<sub>load</sub> = 1.6 mA, V<sub>CC</sub> = min)</td><td>V<sub>OL</sub></td><td>–</td><td>–</td><td>V<sub>SS</sub> + 0.4</td><td>V</td></tr>
+<tr><td>Supply current</td><td>I<sub>CC</sub></td><td>–</td><td>80</td><td>–</td><td>mA</td></tr>
+<tr><td>Capacitance (V<sub>in</sub> = 0, T<sub>A</sub> = 25 °C, f = 1.0 MHz)</td><td>C<sub>in</sub>, C<sub>out</sub></td><td>–</td><td>–</td><td>12</td><td>pF</td></tr>
+</table>
+<h3>Test loads</h3>
+<ul>
+<li><span class="ov">IRQ</span>: test point pulled up to 4.75 V through R<sub>L</sub> = 3.3 kΩ, with 100 pF to ground.</li>
+<li>All other outputs: test point pulled up to 4.75 V through R<sub>L</sub> = 2.2 kΩ and a diode; C to ground in parallel with 24 kΩ; three series diodes (1N916 or equivalent, 1N4148 or equivalent) to ground. C = 40 pF; C = 130 pF for D0–D7.</li>
+</ul>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-51.png"><img src="EF9367_SGS-Thomson/6-51.png" alt="Page 6-51" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-51</figcaption></figure>
+</section>
+
+<section class="page" id="p6-52">
+<div class="text">
+<h2>Dynamic operating conditions<span class="pno">6-52</span></h2>
+<p class="note">V<sub>DD</sub> = 5.0 V ± 5 %, V<sub>SS</sub> = 0 V; T<sub>A</sub> = 0 to +70 °C unless otherwise noted.</p>
+<table>
+<tr><th>Time (ns)</th><th>Symbol</th><th>Min</th><th>Max</th></tr>
+<tr><td>Clock period</td><td>t<sub>CK</sub></td><td>560</td><td></td></tr>
+<tr><td>CK pulse width, low</td><td>t<sub>CKL</sub></td><td>330</td><td></td></tr>
+<tr><td>CK pulse width, high</td><td>t<sub>CKH</sub></td><td>190</td><td></td></tr>
+<tr><td>CK low to valid DAD</td><td>CKLDAD</td><td></td><td>320</td></tr>
+<tr><td>CK high to valid DAD</td><td>CKHDAD</td><td></td><td>180</td></tr>
+<tr><td>CK low to valid SYNC</td><td>CKLSYNC</td><td></td><td>300</td></tr>
+<tr><td>CK low to valid BLK</td><td>CKLBLK</td><td></td><td>310</td></tr>
+<tr><td>CK low to valid VB</td><td>CKLVB</td><td></td><td>500</td></tr>
+<tr><td>CK low to valid <span class="ov">ALL</span></td><td>CKLALL</td><td></td><td>300</td></tr>
+<tr><td>CK low to valid MSL</td><td>CKLMSL</td><td></td><td>300</td></tr>
+<tr><td>CK low to valid <span class="ov">DW</span></td><td>CKLDW</td><td></td><td>310</td></tr>
+<tr><td>CK low to valid <span class="ov">MFREE</span> low</td><td>CKLMFRL</td><td></td><td>330</td></tr>
+<tr><td>CK low to valid <span class="ov">MFREE</span> high</td><td>CKLMFRH</td><td></td><td>500</td></tr>
+<tr><td>CK low to valid DIN</td><td>CKLDIN</td><td></td><td>310</td></tr>
+<tr><td>CK low to valid <span class="ov">IRQ</span></td><td>CKLIRQ</td><td></td><td>1500</td></tr>
+<tr><td>CK low to valid <span class="ov">WHITE</span></td><td>CKLWHI</td><td></td><td>530</td></tr>
+<tr><td><span class="ov">E</span> pulse width, low</td><td>t<sub>EL</sub></td><td>450</td><td></td></tr>
+<tr><td><span class="ov">E</span> pulse width, high</td><td>t<sub>EH</sub></td><td>430</td><td></td></tr>
+<tr><td>Address pre-setup time</td><td>t<sub>AS</sub></td><td>160</td><td></td></tr>
+<tr><td>Address hold time</td><td>t<sub>AH</sub></td><td>10</td><td></td></tr>
+<tr><td>Data pre-setup time (write)</td><td>t<sub>DSW</sub></td><td>195</td><td></td></tr>
+<tr><td>Data setup time (read)</td><td>t<sub>DDR</sub></td><td></td><td>320</td></tr>
+<tr><td>Data hold time (read)</td><td>t<sub>DHR</sub></td><td>10</td><td></td></tr>
+<tr><td><span class="ov">IRQ</span> release time</td><td>t<sub>IR</sub></td><td></td><td>1600</td></tr>
+<tr><td>LPCK high to <span class="ov">WHITE</span> high (if command 08h)</td><td>LPHW</td><td></td><td>1600</td></tr>
+<tr><td>LPCK high to <span class="ov">IRQ</span> low</td><td>LPHIRQ</td><td></td><td>1600</td></tr>
+<tr><td>LPCK high hold time</td><td>t<sub>LPCKH</sub></td><td>150</td><td></td></tr>
+<tr><td>CK and <span class="ov">E</span> rise times</td><td>t<sub>r</sub></td><td></td><td>20</td></tr>
+<tr><td>CK and <span class="ov">E</span> fall times</td><td>t<sub>f</sub></td><td></td><td>20</td></tr>
+</table>
+<h3>Clock and output characteristics</h3>
+<p>CK and <span class="ov">E</span> are measured at 2.2 V and 0.8 V (CK swings to 3.5 V); t<sub>f</sub> and t<sub>r</sub> are measured between these levels. Outputs are measured at 0.4 V (low) and 2.4 V (high).</p>
+<h3><span class="ov">IRQ</span> release time</h3>
+<p>t<sub>IR</sub> is measured from the rising edge of <span class="ov">E</span> (at 2.2 V) to <span class="ov">IRQ</span> rising through 2.4 V.</p>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-52.png"><img src="EF9367_SGS-Thomson/6-52.png" alt="Page 6-52" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-52</figcaption></figure>
+</section>
+
+<section class="page" id="p6-53">
+<div class="text">
+<h2>Bus, clock and light pen timing<span class="pno">6-53</span></h2>
+<h3>Microprocessor bus, write access</h3>
+<ul>
+<li><span class="ov">E</span> low for t<sub>EL</sub>, then high for t<sub>EH</sub>.</li>
+<li>A0–A3 and R/<span class="ov">W</span> valid t<sub>AS</sub> before <span class="ov">E</span> falls, held t<sub>AH</sub> after <span class="ov">E</span> rises.</li>
+<li>D0–D7 valid t<sub>DSW</sub> before <span class="ov">E</span> rises.</li>
+</ul>
+<h3>Microprocessor bus, read access</h3>
+<ul>
+<li><span class="ov">E</span> low for t<sub>EL</sub>, then high for t<sub>EH</sub>.</li>
+<li>A0–A3 and R/<span class="ov">W</span> valid t<sub>AS</sub> before <span class="ov">E</span> falls, held t<sub>AH</sub> after <span class="ov">E</span> rises.</li>
+<li>D0–D7 valid at most t<sub>DDR</sub> after <span class="ov">E</span> falls, held t<sub>DHR</sub> after <span class="ov">E</span> rises.</li>
+</ul>
+<h3>Synchronous signals with CK input</h3>
+<ul>
+<li>CK period t<sub>CK</sub>, low for t<sub>CKL</sub>, high for t<sub>CKH</sub>.</li>
+<li>DAD changes CKLDAD after CK falls and CKHDAD after CK rises.</li>
+<li>SYNC, BLK, VB, <span class="ov">ALL</span>, MSL, <span class="ov">DW</span>, <span class="ov">MFREE</span>, DIN, <span class="ov">IRQ</span> and <span class="ov">WHITE</span> change at the corresponding "CKL…" delay after CK falls.</li>
+</ul>
+<h3>Light pen signals</h3>
+<ul>
+<li>LPCK high for at least t<sub>LPCKH</sub>.</li>
+<li><span class="ov">WHITE</span> (= <span class="ov">MW</span> + <span class="ov">ALL</span>) rises LPHW after LPCK rises.</li>
+<li><span class="ov">IRQ</span> falls LPHIRQ after LPCK rises.</li>
+</ul>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-53.png"><img src="EF9367_SGS-Thomson/6-53.png" alt="Page 6-53: timing diagrams" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-53</figcaption></figure>
+</section>
+
+<section class="page" id="p6-54">
+<div class="text">
+<h2>Pin description<span class="pno">6-54</span></h2>
+<table>
+<tr><th>Group</th><th>Pins</th></tr>
+<tr><td>Power supplies</td><td>V<sub>CC</sub>, V<sub>SS</sub></td></tr>
+<tr><td>Display memory control</td><td>DIN (out), <span class="ov">DW</span> (out), <span class="ov">MW</span>* (out)</td></tr>
+<tr><td>Display memory addressing</td><td>MSL0–MSL3 (out), X9 (out), DAD0–DAD6 (out), <span class="ov">ALL</span> (out)</td></tr>
+<tr><td>Synchronizing and blanking</td><td>SYNC (out), BLK (out), VB (out)</td></tr>
+<tr><td>Microprocessor bus</td><td>D0–D7 (in/out), A0–A3 (in), R/<span class="ov">W</span> (in), <span class="ov">E</span> (in), <span class="ov">IRQ</span> (out)</td></tr>
+<tr><td>Light pen control</td><td>LPCK (in), <span class="ov">MW</span>* (out)</td></tr>
+<tr><td>Clock</td><td>CK (in)</td></tr>
+<tr><td>Operating parameters</td><td>WO (in), FMAT (in)</td></tr>
+</table>
+<p>* This pin outputs two items of data multiplexed by signal <span class="ov">ALL</span>.</p>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-54.png"><img src="EF9367_SGS-Thomson/6-54.png" alt="Page 6-54: pin description" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-54</figcaption></figure>
+</section>
+
+<section class="page" id="p6-55">
+<div class="text">
+<h2>Pin functions: power, clock, sync, addressing<span class="pno">6-55</span></h2>
+<h3>Power supply, clock and operating parameters</h3>
+<table>
+<tr><th>Name</th><th>Type</th><th>Pin</th><th>Function</th><th>Description</th></tr>
+<tr><td>V<sub>SS</sub></td><td>S</td><td>20</td><td>Power supply</td><td>Ground</td></tr>
+<tr><td>V<sub>CC</sub></td><td>S</td><td>40</td><td>Power supply</td><td>+5 V</td></tr>
+<tr><td>CK</td><td>I</td><td>1</td><td>Clock</td><td>Master clock. All internal processor states are modified on the falling edge of this signal. The whole circuit logic is static and the cycle of this clock needs only to be adjusted according to the shape and accuracy the synchronizing signals should feature.<br>DAD memory address multiplexing signal. If CK is low, low addresses (or row addresses for the memory) are those that are output on DAD.<br>The frequency of CK is a multiple of the image refresh frequency:<br>– interlaced scanning: f(CK) = f(½ frame) × (625 or 525) × 96<br>– non-interlaced scanning: f(CK) = f(frame) × (312 or 262) × 96.</td></tr>
+<tr><td>FMAT</td><td>I</td><td>8</td><td>Format</td><td>This pin is connected to V<sub>CC</sub>, V<sub>SS</sub>, CK or <span class="ov">CK</span> and sets the number of monitor and image lines:<br>V<sub>CC</sub>: 625 line monitor, interlaced synchronization, 512 lines displayed<br>CK: 525 line monitor, interlaced synchronization, 416 lines displayed<br><span class="ov">CK</span>: 525 line monitor, non-interlaced synchro, 208 lines displayed<br>V<sub>SS</sub>: 625 line monitor, non-interlaced synchro, 256 lines displayed.</td></tr>
+<tr><td>WO</td><td>I</td><td>23</td><td>Write only</td><td>When WO is high, memory refresh nor display no longer exist. The hard wired write processors may operate without being interrupted. The <span class="ov">ALL</span> signal is always high.</td></tr>
+</table>
+<h3>Synchronizing and blanking signals</h3>
+<table>
+<tr><th>Name</th><th>Type</th><th>Pin</th><th>Function</th><th>Description</th></tr>
+<tr><td>SYNC</td><td>O</td><td>34</td><td>Video monitor synchronizing</td><td>Video monitor line and frame synchronization signal. For example, if CK is at 1.5 MHz and FMAT is high, signal SYNC is to CCIR 625 line 50 Hz standard. This output is independent of input WO and of register CTRL1.</td></tr>
+<tr><td>BLK</td><td>O</td><td>25</td><td>Blanking</td><td>This signal is high apart from the display window (writing or refresh). It is always high if bit 2 in register CTRL1 is high, but it is not affected by the WO input.</td></tr>
+<tr><td>VB</td><td>O</td><td>16</td><td>Vertical blanking</td><td>This signal is not affected by WO and register CTRL1. High during vertical blanking.</td></tr>
+</table>
+<h3>Display memory addressing signals</h3>
+<table>
+<tr><th>Name</th><th>Type</th><th>Pin</th><th>Function</th><th>Description</th></tr>
+<tr><td>DAD0 to DAD6</td><td>O</td><td>37, 39, 38, 4, 3, 2, 5</td><td>Display address</td><td>Addresses that are multiplexed by the CK signal. Provided for the automatic refresh of the 16 K or 64 K dynamic memories.</td></tr>
+<tr><td>X9</td><td>O</td><td>19</td><td>Memory address</td><td>Horizontal pointer extension bit for write operations (horizontal resolutions greater than 512).</td></tr>
+<tr><td>MSL0 to MSL3</td><td>O</td><td>6, 36, 7, 35</td><td>Memory select</td><td>Pixel write select signals (see section: <strong>Display memory configuration</strong>).</td></tr>
+<tr><td><span class="ov">ALL</span></td><td>O</td><td>22</td><td>Access to all memory units</td><td>This signal makes it possible to discriminate between the collective memory accesses to all chips (display, refresh or erase), and the memory accesses to a single pixel for vector or character writing purposes. This signal is low for collective access.</td></tr>
+</table>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-55.png"><img src="EF9367_SGS-Thomson/6-55.png" alt="Page 6-55" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-55</figcaption></figure>
+</section>
+
+<section class="page" id="p6-56">
+<div class="text">
+<h2>Pin functions: memory control, bus, light pen<span class="pno">6-56</span></h2>
+<h3>Display memory control signals</h3>
+<table>
+<tr><th>Name</th><th>Type</th><th>Pin</th><th>Function</th><th>Description</th></tr>
+<tr><td>DIN</td><td>O</td><td>15</td><td>Display in</td><td>Selection of the memory data code corresponding to the display screen in the 'off' condition (active when high). For a black-and-white display (1 bit per pixel), DIN may directly be the storage entry data.</td></tr>
+<tr><td><span class="ov">DW</span></td><td>O</td><td>14</td><td>Display write</td><td>Display memory write signal. Active when low.</td></tr>
+<tr><td><span class="ov">MW</span></td><td>O</td><td>24</td><td>Memory available</td><td>This pin outputs <span class="ov">MFREE</span> and <span class="ov">WHITE</span> signals which are externally demultiplexed by signal <span class="ov">ALL</span>: <span class="ov">MFREE</span> = <span class="ov">MW</span> + ALL; <span class="ov">WHITE</span> = <span class="ov">MW</span> + <span class="ov">ALL</span>.<br><strong>Memory free (<span class="ov">MFREE</span>):</strong> Signal low during the next memory idle period following the 0Fh command. This signal allows exchanges between the microprocessor and the X and Y flagged memory segment without affecting the display.<br><strong>Forcing to white level (<span class="ov">WHITE</span>):</strong> Forces white level on video signal, for use of the light pen. Active when low.</td></tr>
+</table>
+<h3>Microprocessor bus signals</h3>
+<table>
+<tr><th>Name</th><th>Type</th><th>Pin</th><th>Function</th><th>Description</th></tr>
+<tr><td>D0–D7</td><td>I/O</td><td>33 to 26</td><td>Data bus</td><td>I/O buffers opening is controlled through <span class="ov">E</span>, and the related direction through R/<span class="ov">W</span>.</td></tr>
+<tr><td>A0–A3</td><td>I</td><td>9 to 12</td><td>Address bus</td><td>Address of the register involved in microprocessor access.</td></tr>
+<tr><td>R/<span class="ov">W</span></td><td>I</td><td>18</td><td>Read/write signal</td><td>Read/write signal. Write when low.</td></tr>
+<tr><td><span class="ov">E</span></td><td>I</td><td>17</td><td>Enable</td><td>Bus exchange synchronizing and enabling signal.</td></tr>
+<tr><td><span class="ov">IRQ</span></td><td>O</td><td>13</td><td>Interrupt request</td><td>Interrupt request towards the microprocessor, programmable through register CTRL1. Open drain output.</td></tr>
+</table>
+<h3>Light pen operating signals</h3>
+<table>
+<tr><th>Name</th><th>Type</th><th>Pin</th><th>Function</th><th>Description</th></tr>
+<tr><td>LPCK</td><td>I</td><td>21</td><td>Light pen strobe</td><td>Light pen input. When the mechanism is set, a rising edge loads into registers XLP and YLP the current display address and sets the XLP register's LSB high.</td></tr>
+</table>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-56.png"><img src="EF9367_SGS-Thomson/6-56.png" alt="Page 6-56" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-56</figcaption></figure>
+</section>
+
+<section class="page" id="p6-57">
+<div class="text">
+<h2>Register description<span class="pno">6-57</span></h2>
+<h3>X and Y registers (addresses 8h, 9h, Ah, Bh)</h3>
+<p>The X and Y registers are 12-bit read-write registers. They indicate the position of the next dot to be written into the display memory. They have no connection at all with the video signal generating scan, but they point the write address, in the same way as the pen address on a plotter.</p>
+<p>These 2 registers are incremented or decremented, prior to each write operation into the display memory, by the internal vector and character generators, or they may be directly positioned by the microprocessor.</p>
+<p>This 2 × 12 bit write address covers a 4096 × 4096 point addressing space. Only the LSBs are used here, since the maximum definition of the picture actually stored is 512 × 1024 pixels (picture elements).</p>
+<p>In practice, the GDP assumes that it has a memory space of 1024 × 512 (FMAT = V<sub>CC</sub> or CK) or 1024 × 256 (FMAT = V<sub>SS</sub> or <span class="ov">CK</span>) and disables writing outside this space, unless bit 3 of CTRL1 is set.</p>
+<p>The above features along with the relative mode description of all picture component elements make it possible to automatically solve the great majority of edge cut-off problems.</p>
+<h3>DELTAX and DELTAY registers (addresses 5h, 7h)</h3>
+<p>The DELTAX and DELTAY registers are 8-bit read-write registers. They indicate to the vector generator the projections of the next vector to be plotted, on the X and Y axes respectively. Such values are unsigned integers. The plotting of a vector is initiated by a write operation in the command register (CMD).</p>
+<h3>CSIZE register (address 3h)</h3>
+<p>The CSIZE register is an 8-bit read-write register. It indicates the scaling factors of X and Y registers for the symbols and characters. 98 characters are generated from a 5 × 8 pixel matrix defined by an internal ROM. In the standard version, it contains the alphanumeric characters in the ASCII code which may be printed, together with a number of special symbols.</p>
+<table><tr><th>MSB</th><th class="c">P (bits 7–4)</th><th class="c">Q (bits 3–0)</th><th>LSB</th></tr></table>
+<p>Each symbol can be increased by a factor P(X) or Q(Y). These factors are independent integers which may each vary from 1 to 16 and which are defined by the CSIZE register. The symbol generation sequence is started after writing the ASCII code of the symbol to be represented in the CMD register.</p>
+<h3>CTRL1 register (address 1h)</h3>
+<p>The CTRL1 register is a 7-bit read-write register, through which the general circuit operation may be fed with the required parameters.</p>
+<table>
+<tr><th>Bit</th><th>Meaning</th></tr>
+<tr><td>0</td><td>When low, this bit inhibits writing in display memory (equivalent to pen or eraser up). When high, this bit enables writing in display memory (pen or eraser down). This bit controls the <span class="ov">DW</span> output.</td></tr>
+<tr><td>1</td><td>When low, this bit selects the eraser. When high, this bit selects the pen. This bit controls the DIN output.</td></tr>
+<tr><td>2</td><td>When low, this bit selects normal writing mode (writing apart from the display and refresh periods, which are a requirement for the dynamic storages) in display memory. When high, this bit selects the high speed writing mode: the display periods are deleted. Only the dynamic storage refresh periods are retained.</td></tr>
+<tr><td>3</td><td>When low, this bit indicates that the 4096 × 4096 space is being used (the 12 X and Y bits are significant). When high, this bit selects the cyclic screen operating mode.</td></tr>
+<tr><td>4</td><td>When low, this bit inhibits the interrupt triggered by the light pen sequence completion. When high, this bit enables the interrupt.</td></tr>
+<tr><td>5</td><td>When low, this bit inhibits the interrupt release by vertical blanking. When high, this bit enables the interrupt.</td></tr>
+<tr><td>6</td><td>When low, this bit inhibits the interrupt indicating that the system is ready for a new command. When high, this bit enables the interrupt.</td></tr>
+<tr><td>7</td><td>Not used. Always low in read mode.</td></tr>
+</table>
+<h3>CTRL2 register (address 2h)</h3>
+<p>The CTRL2 register is a 4-bit read/write register, through which the plotting of vectors and characters may be denoted by parameters.</p>
+<table>
+<tr><th>Bit</th><th>Meaning</th></tr>
+<tr><td>0, 1</td><td>These 2 bits define 4 types of lines (continuous, dotted, dashed, dash-dotted).</td></tr>
+<tr><td>2</td><td>When low, this bit defines straight writing. When high, it defines tilted characters.</td></tr>
+<tr><td>3</td><td>When low, this bit defines writing along a horizontal line. When high, it defines writing along a vertical line.</td></tr>
+<tr><td>4, 5, 6, 7</td><td>Not used. Always low in read mode.</td></tr>
+</table>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-57.png"><img src="EF9367_SGS-Thomson/6-57.png" alt="Page 6-57" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-57</figcaption></figure>
+</section>
+
+<section class="page" id="p6-58">
+<div class="text">
+<h2>CMD, STATUS, XLP and YLP registers<span class="pno">6-58</span></h2>
+<h3>CMD command register (address 0h)</h3>
+<p>The CMD register is an 8-bit write-only register. Each write operation in this register causes a command to be executed, upon completion of the time necessary for synchronizing the microprocessor access and the GDP's CK clock.</p>
+<p>Several types of command are available:</p>
+<ul>
+<li>vector plotting</li>
+<li>character plotting</li>
+<li>screen erase</li>
+<li>light pen circuitry setting</li>
+<li>access to the display memory through an external circuitry</li>
+<li>indirect modification of the other registers (commands that make it possible for the X, Y, DELTAX, DELTAY, CTRL1, CTRL2 and CSIZE registers to be amended or scratched).</li>
+</ul>
+<h3>STATUS register (address 0h or Fh)</h3>
+<p>The STATUS register is an 8-bit read-only register. It is used to monitor the status of the executing statements entered into the circuit, and more specifically to avoid the need for modifying a register that is already used for the command currently executing.</p>
+<table>
+<tr><th>Bit</th><th>Meaning</th></tr>
+<tr><td>0</td><td>When low, this bit indicates that a light pen sequence is currently executing. When high, it indicates that no light pen sequence is currently executing.</td></tr>
+<tr><td>1</td><td>This bit is high during vertical blanking. It is the VB signal recopy.</td></tr>
+<tr><td>2</td><td>When low, this bit indicates that a command is currently executing. When high, this bit indicates that the circuit is ready for a new command.</td></tr>
+<tr><td>3</td><td>This bit when low indicates that registers X and Y are pointing within the assumed memory space. This bit is obtained by applying the logical OR function to the unused most significant bits of registers X and Y. If FMAT = V<sub>CC</sub> or CK, the assumed memory space is 1024 × 512. If FMAT = V<sub>SS</sub> or <span class="ov">CK</span>, the assumed memory space is 1024 × 256.</td></tr>
+<tr><td>4</td><td>When high, this bit indicates that an interrupt has been initiated by the completion of a light pen running sequence and that this interrupt has been enabled by bit 4 in CTRL1 register.</td></tr>
+<tr><td>5</td><td>When high, this bit indicates that an interrupt has been initiated by vertical blanking and that this interrupt has been enabled by bit 5 in CTRL1 register.</td></tr>
+<tr><td>6</td><td>When high, this bit indicates that an interrupt has been initiated by the completion of execution of a command and that this interrupt has been enabled by bit 6 in CTRL1 register.</td></tr>
+<tr><td>7</td><td>When high, this bit indicates that an interrupt has been initiated. It is the logic OR of bits 4, 5 and 6 in STATUS register. The <span class="ov">IRQ</span> output state is always the opposite of the status of this bit.</td></tr>
+</table>
+<p>Note: Bits 4, 5, 6 and 7 are reset low by reading the STATUS register at address 0h. Reading at address Fh does not modify their state.</p>
+<h3>XLP and YLP registers (addresses Ch and Dh)</h3>
+<p>The XLP and YLP registers are read-only registers, with 7 and 8 bits respectively. Upon completion of a light pen running sequence, they contain the display address sampled by the first edge appearing rising on the LPCK input. The use of such registers is discussed in section: <strong>Use of light pen circuitry</strong>.</p>
+<h3>Notes</h3>
+<ol>
+<li>All internal registers may be read or written at any time by the microprocessor. However, the precautions outlined below should be observed:
+<ul>
+<li>Do not write into the CMD register if execution of the previous command is not completed (bit 2 of STATUS register).</li>
+<li>Do not alter any register if it is used as an input parameter for the internal hardwired systems (e.g.: modifying the DELTAX register while a vector plotting sequence is in progress).</li>
+<li>Do not read a register that is being asynchronously modified by the internal hardwired systems (e.g.: reading the X register while a vector plotting sequence is in progress may be erroneous if CK and <span class="ov">E</span> are asynchronous).</li>
+</ul></li>
+<li>On powering up, the writing devices may have any status. Before entering a command for the first time, it is necessary to wait until all functions currently underway are completed, which information can be derived from the STATUS register.</li>
+</ol>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-58.png"><img src="EF9367_SGS-Thomson/6-58.png" alt="Page 6-58" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-58</figcaption></figure>
+</section>
+
+<section class="page" id="p6-59">
+<div class="text">
+<h2>System operating principle: display memory configuration<span class="pno">6-59</span></h2>
+<p>Assume a V × H pixel picture. Assume that each pixel is able to adopt 2<sup>b</sup> different states. A V × H × b bit display memory is thus required.</p>
+<p>In those applications where H features a high value, the video signal frequency exceeds the maximum frequency of memory read access.</p>
+<p>Example: H = 512 with a television line frequency: the pixel succession period on the video signal is 83 ns.</p>
+<p>It is mandatory that a line of H dots be cut into h adjoining segments of n bits each, read at the same time in the display memory, and thereafter converted to serial form to produce the video signal. h memory accesses per line are necessary. Each access loads b n-bit shift registers. The memory contains V × h × b n-bit words.</p>
+<p class="note">Diagrams: a V × H picture with b planes (1 pixel denoted by b bits); b memory planes of V × h n-bit words addressed by the GDP (1 through V × h address), loaded into b n-bit shift registers that produce the video signal on b bits; the dot frequency clock drives the shift clock and, divided by n, the memory cycle clock and loading.</p>
+<p>The EF9367 is designed for the following stored image formats:</p>
+<ul>
+<li>V = 512 or 256 (50 Hz)</li>
+<li>V' = 416 or 208 (60 Hz)</li>
+<li>H = h × n</li>
+<li>H = 1024 or lower multiples of 64</li>
+<li>h = 64</li>
+<li>n = 16, 8, 4, 2, 1 (or any value below 16 using external PROM encoding)</li>
+<li>b = any value (addressing is same for all memory planes, management of these planes is external to the GDP).</li>
+</ul>
+<p>In so far as the overflow tests are concerned, the circuit assumes that it still has the maximum memory space for X (1024). The test for Y is effected in the following memory spaces:</p>
+<ul>
+<li>512 if FMAT = V<sub>CC</sub> or CK</li>
+<li>256 if FMAT = V<sub>SS</sub> or <span class="ov">CK</span></li>
+</ul>
+<p><strong>512 or 256 vertical resolution:</strong> the displayed space is identical to the space in memory (unless a greater memory capacity is deliberately selected).</p>
+<p><strong>416 or 208 vertical resolution:</strong> the displayed space is smaller than the memory space.</p>
+<p>Lines not displayed are displayable using an external adder to dejustify the display addresses (this arrangement may be used for smooth roll-up/roll down).</p>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-59.png"><img src="EF9367_SGS-Thomson/6-59.png" alt="Page 6-59" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-59</figcaption></figure>
+</section>
+
+<section class="page" id="p6-60">
+<div class="text">
+<h2>DAD and MSL output status tables; displayable formats<span class="pno">6-60</span></h2>
+<p>The internal counters which address the display memory are made up of:</p>
+<ul>
+<li>6 horizontal address bits (h = 64): h<sub>0</sub>, h<sub>1</sub>, h<sub>2</sub>, h<sub>3</sub>, h<sub>4</sub>, h<sub>5</sub> (h<sub>0</sub> = LSB)</li>
+<li>9 vertical address bits (V ≤ 512): t, V<sub>0</sub>, V<sub>1</sub>, V<sub>2</sub>, V<sub>3</sub>, V<sub>4</sub>, V<sub>5</sub>, V<sub>6</sub>, V<sub>7</sub></li>
+</ul>
+<p>t is here the LSB. It denotes the line parity and changes every frame because of interlaced scan. Within a same frame, V<sub>0</sub> denotes the LSB.</p>
+<p>The write address is made up of the LSBs of the X and Y internal registers: X<sub>0</sub> … X<sub>9</sub>, Y<sub>0</sub> … Y<sub>8</sub>.</p>
+<p>The GDP produces addressing signals in the sequences shown in the tables below.</p>
+<h4>FMAT = V<sub>CC</sub> or CK</h4>
+<table>
+<tr><th><span class="ov">ALL</span></th><th>CK</th><th>MSL0</th><th>MSL1</th><th>MSL2</th><th>MSL3</th><th>X9</th><th>DAD0</th><th>DAD1</th><th>DAD2</th><th>DAD3</th><th>DAD4</th><th>DAD5</th><th>DAD6</th></tr>
+<tr><td>0</td><td>0</td><td rowspan="2">X<sub>0</sub></td><td rowspan="2">X<sub>1</sub></td><td rowspan="2">X<sub>2</sub></td><td rowspan="2">V<sub>1</sub></td><td rowspan="2">X<sub>9</sub></td><td>h<sub>5</sub></td><td>h<sub>4</sub></td><td>h<sub>3</sub></td><td>h<sub>2</sub></td><td>h<sub>1</sub></td><td>h<sub>0</sub></td><td>V<sub>0</sub></td></tr>
+<tr><td>0</td><td>1</td><td>V<sub>7</sub></td><td>V<sub>6</sub></td><td>V<sub>5</sub></td><td>V<sub>4</sub></td><td>V<sub>3</sub></td><td>V<sub>2</sub></td><td>t</td></tr>
+<tr><td>1</td><td>0</td><td rowspan="2">X<sub>0</sub></td><td rowspan="2">X<sub>1</sub></td><td rowspan="2">X<sub>2</sub></td><td rowspan="2">Y<sub>2</sub></td><td rowspan="2">X<sub>9</sub></td><td>X<sub>8</sub></td><td>X<sub>7</sub></td><td>X<sub>6</sub></td><td>X<sub>5</sub></td><td>X<sub>4</sub></td><td>X<sub>3</sub></td><td>Y<sub>1</sub></td></tr>
+<tr><td>1</td><td>1</td><td>Y<sub>8</sub></td><td>Y<sub>7</sub></td><td>Y<sub>6</sub></td><td>Y<sub>5</sub></td><td>Y<sub>4</sub></td><td>Y<sub>3</sub></td><td>Y<sub>0</sub></td></tr>
+</table>
+<h4>FMAT = V<sub>SS</sub> or <span class="ov">CK</span></h4>
+<table>
+<tr><th><span class="ov">ALL</span></th><th>CK</th><th>MSL0</th><th>MSL1</th><th>MSL2</th><th>MSL3</th><th>X9</th><th>DAD0</th><th>DAD1</th><th>DAD2</th><th>DAD3</th><th>DAD4</th><th>DAD5</th><th>DAD6</th></tr>
+<tr><td>0</td><td>0</td><td rowspan="2">X<sub>0</sub></td><td rowspan="2">X<sub>1</sub></td><td rowspan="2">X<sub>2</sub></td><td rowspan="2">1</td><td rowspan="2">X<sub>9</sub></td><td>h<sub>5</sub></td><td>h<sub>4</sub></td><td>h<sub>3</sub></td><td>h<sub>2</sub></td><td>h<sub>1</sub></td><td>h<sub>0</sub></td><td>V<sub>0</sub></td></tr>
+<tr><td>0</td><td>1</td><td>V<sub>7</sub></td><td>V<sub>6</sub></td><td>V<sub>5</sub></td><td>V<sub>4</sub></td><td>V<sub>3</sub></td><td>V<sub>2</sub></td><td>V<sub>1</sub></td></tr>
+<tr><td>1</td><td>0</td><td rowspan="2">X<sub>0</sub></td><td rowspan="2">X<sub>1</sub></td><td rowspan="2">X<sub>2</sub></td><td rowspan="2">1</td><td rowspan="2">X<sub>9</sub></td><td>X<sub>8</sub></td><td>X<sub>7</sub></td><td>X<sub>6</sub></td><td>X<sub>5</sub></td><td>X<sub>4</sub></td><td>X<sub>3</sub></td><td>Y<sub>0</sub></td></tr>
+<tr><td>1</td><td>1</td><td>Y<sub>7</sub></td><td>Y<sub>6</sub></td><td>Y<sub>5</sub></td><td>Y<sub>4</sub></td><td>Y<sub>3</sub></td><td>Y<sub>2</sub></td><td>Y<sub>1</sub></td></tr>
+</table>
+<h3>Description of displayable formats</h3>
+<h4>Non-interlaced scanning</h4>
+<p><strong>256 × 512 or 208 × 512 pixel formats (H = 512, n = 8).</strong> Input FMAT must be low or connected to <span class="ov">CK</span>. The memory is made up of 16 K bytes per memory plane. The byte address is made up of 14 bits which are output on two runs on the DAD pins. The three MSL0, MSL1, MSL2 outputs are used to select one pixel out of the eight featuring the same address. They issue the number of the pixel, encoded on three bits. MSL3 is high, and is not used.</p>
+<p><strong>256 × 384 or 208 × 384 pixel formats (H = 384, n = 6).</strong> Input FMAT must be low or connected to <span class="ov">CK</span>. The memory is organized as 16 K words × 6 bits. The signals produced by the chip in the sequence indicated for the 256 × 512 format are transcoded externally as shown in the opposite diagram.</p>
+<p class="note">Diagram: X<sub>1</sub>–X<sub>8</sub> address a 256 × 8 PROM; its outputs, gated by CK·<span class="ov">ALL</span>, select the bit address (0–5) through a multiplexer with X<sub>0</sub>, and its h'<sub>5</sub>–h'<sub>0</sub> outputs, multiplexed with the other address bits, form a 6-bit word address together with Y1/Y0.</p>
+<p><strong>256 × 320 or 208 × 320 pixel formats (H = 320, n = 5).</strong> The same schematic as for 384 horizontal resolution should be used with a memory organized in 5 bit words.</p>
+<p><strong>256 × 256 or 208 × 256 pixel formats (H = 256, n = 4).</strong> Input FMAT must be low or connected to <span class="ov">CK</span>. The memory is made up of 16 K words × 4 bits. The word address is made up of 14 bits which are output in two runs on the DAD pins. One of the four chips is selected by decoding pins MSL1 and MSL2 (that leads to ignore X<sub>0</sub>: the X computation space is changed to 2048 pixels and horizontal overflow detected at 512 pixels).</p>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-60.png"><img src="EF9367_SGS-Thomson/6-60.png" alt="Page 6-60" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-60</figcaption></figure>
+</section>
+
+<section class="page" id="p6-61">
+<div class="text">
+<h2>Interlaced scanning formats<span class="pno">6-61</span></h2>
+<p><strong>512 × 1024 or 416 × 1024 pixel formats (H = 1024, n = 16).</strong> Input FMAT must be connected to V<sub>CC</sub> or CK. The memory comprises 32 K words × 16 bits, organized in two blocks of 16 K words each. The signals produced by the circuit in the sequence indicated for the 512 × 512 format are combined externally as shown at the end of the data sheet.</p>
+<p><strong>512 × 768 or 416 × 768 pixel formats (H = 768, n = 12).</strong> Input FMAT must be connected to V<sub>CC</sub> or CK. The memory comprises 32 K words × 12 bits, organized in two blocks of 16 K words each. The signals produced by the chip in the sequence indicated for the 512 × 512 format are transcoded externally as shown in the diagram below.</p>
+<p><strong>512 × 640 or 416 × 640 pixel formats (H = 640, n = 10).</strong> The same schematic as below should be used with a memory organized in 10 bit words.</p>
+<p><strong>512 × 512 or 416 × 512 pixel formats (H = 512, n = 8).</strong> The FMAT input should be tied to V<sub>CC</sub> or CK. The memory is made up of V × h bytes = 32 K bytes per memory plane. The byte address is made up of 15 bits:</p>
+<ul>
+<li>14 are output in 2 runs on the DAD pins for the purpose of using 16 K × 1 bit dynamic RAMs,</li>
+<li>the 15th one is output on pin MSL3.</li>
+</ul>
+<p>The 3 MSL0, 1 and 2 outputs allow to select one pixel out of the 8 featuring the same address, for pixel-to-pixel write applications. They issue the number of the involved pixel, encoded on 3 bits.</p>
+<p class="note">Diagram (H = 768): as on page 6-60, with X<sub>2</sub>–X<sub>9</sub> addressing a 256 × 8 PROM; the bit address is 0–11, Y<sub>2</sub> selects the page number, and the 6-bit word address is formed with Y1/Y0.</p>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-61.png"><img src="EF9367_SGS-Thomson/6-61.png" alt="Page 6-61" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-61</figcaption></figure>
+</section>
+
+<section class="page" id="p6-62">
+<div class="text">
+<h2>Memory operation sequence along one frame<span class="pno">6-62</span></h2>
+<p>Apart from the window where the memory is used for display purposes exclusively, write operations may be performed, except during 3 refresh periods.</p>
+<p class="note">Diagram: a frame with two refresh (R) bands during the first vertical blanking, the display (D) period, write (W) periods around it, and one refresh band during the second vertical blanking.</p>
+<p>The three period types, D, W and R, respectively, are indicated outside the circuit through the BLK and <span class="ov">ALL</span> signals:</p>
+<table>
+<tr><th>Period</th><th class="c">BLK</th><th class="c"><span class="ov">ALL</span></th></tr>
+<tr><td>D (display)</td><td class="c">0</td><td class="c">0</td></tr>
+<tr><td>W (write)</td><td class="c">1</td><td class="c">1</td></tr>
+<tr><td>R (refresh)</td><td class="c">1</td><td class="c">0</td></tr>
+</table>
+<p>The refresh of dynamic RAMs is automatically performed by the GDP. During display, the memory is entirely refreshed each 4 lines (256 accesses). During vertical blanking, 3 refresh cycles of 4 lines each are executed.</p>
+<h3>Exceptions</h3>
+<ul>
+<li>If bit 2 in register CTRL1 is high (high speed write), the display period is suppressed and 19 refresh cycles of 4 lines each are executed during one frame.</li>
+<li>As long as the WO input is high, the circuit is set to write mode, and BLK retains the same outline as it has under normal operating conditions.</li>
+</ul>
+<p>In these two cases, executing codes 04h, 06h, 07h and 0Ch triggers a complete D sequence for a high-speed scan of all addresses. This lasts two frames if FMAT is high (or tied to CK) and one frame if FMAT is low (or tied to <span class="ov">CK</span>).</p>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-62.png"><img src="EF9367_SGS-Thomson/6-62.png" alt="Page 6-62" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-62</figcaption></figure>
+</section>
+
+<section class="page" id="p6-63">
+<div class="text">
+<h2>Frame sequence — 525 line synchronization<span class="pno">6-63</span></h2>
+<p>Timing chart (rotated on the page) of SYNC for FMAT = <span class="ov">CK</span> and FMAT = CK (odd and even frames), VB, BLK and <span class="ov">ALL</span> against TV line numbers 1 to 262:</p>
+<ul>
+<li>VB is high during vertical blanking and low from line 36 to line 243 (the display window).</li>
+<li>With bit 2 of CTRL1 = 0: BLK is low during the display lines (36–243). <span class="ov">ALL</span> shows refresh periods on lines 10–13 and 26–29, the display period on lines 36–243, and a refresh period on lines 248–251.</li>
+<li>With bit 2 of CTRL1 = 1: <span class="ov">ALL</span> shows refresh periods (lines 10–13, 26–29, a refresh during the former display area, and 248–251); the display period is suppressed.</li>
+</ul>
+<p>Note: <span class="ov">ALL</span> signal high denotes write periods.</p>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-63.png"><img src="EF9367_SGS-Thomson/6-63.png" alt="Page 6-63: 525 line frame sequence" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-63</figcaption></figure>
+</section>
+
+<section class="page" id="p6-64">
+<div class="text">
+<h2>Frame sequence — 625 line synchronization<span class="pno">6-64</span></h2>
+<p>Timing chart (rotated on the page) of SYNC for FMAT = V<sub>SS</sub> and FMAT = V<sub>CC</sub> (odd and even frames), VB, BLK and <span class="ov">ALL</span> against TV line numbers 1 to 312:</p>
+<ul>
+<li>VB is high during vertical blanking and low from line 37 to line 293 (the display window).</li>
+<li>With bit 2 of CTRL1 = 0: BLK is low during the display lines (37–293). <span class="ov">ALL</span> shows refresh periods on lines 10–13 and 26–29, the display period on lines 37–293, and a refresh period on lines 298–301.</li>
+<li>With bit 2 of CTRL1 = 1: <span class="ov">ALL</span> shows refresh periods (lines 10–13, 26–29, a refresh during the former display area, and 298–301); the display period is suppressed.</li>
+</ul>
+<p>Note: <span class="ov">ALL</span> signal high denotes write periods.</p>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-64.png"><img src="EF9367_SGS-Thomson/6-64.png" alt="Page 6-64: 625 line frame sequence" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-64</figcaption></figure>
+</section>
+
+<section class="page" id="p6-65">
+<div class="text">
+<h2>Composite sync around frame sync; detailed line diagram<span class="pno">6-65</span></h2>
+<h3>Composite sync around frame sync</h3>
+<p>T: CK input period (667 ns in typical application where TV line duration is 64 µs).</p>
+<ul>
+<li>Line sync pulses are 8 T wide.</li>
+<li>End of odd frame / beginning of even frame: the line sync pulses continue into the vertical sync pulses (broad pulses separated by 8 T gaps), followed by the line sync pulses of the even frame; the field transition is offset by 48 T (half a line).</li>
+<li>End of even frame / beginning of odd frame: line sync pulses every 96 T, then the vertical sync pulses (with 48 T half-line spacing), then the line sync pulses of the odd frame.</li>
+</ul>
+<p>Note: If FMAT is low or tied to <span class="ov">CK</span>, the pattern of the second line is repeated for each frame.</p>
+<h3>Detailed line diagram</h3>
+<ul>
+<li>A line lasts 96 T. The line sync pulse is 8 T wide and starts T after the start of the line.</li>
+<li>Vertical sync pulses (low) end at the start of the line; VB changes at the start of the line.</li>
+<li><span class="ov">ALL</span>, BLK and <span class="ov">WHITE</span> change 23 T after the start of the line and stay in that state for 64 T (the display part of the line).</li>
+<li><span class="ov">DW</span> and <span class="ov">MFREE</span> are inactive during the same 64 T window.</li>
+</ul>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-65.png"><img src="EF9367_SGS-Thomson/6-65.png" alt="Page 6-65: composite sync and detailed line diagram" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-65</figcaption></figure>
+</section>
+
+<section class="page" id="p6-66">
+<div class="text">
+<h2>Hardwired write processor operation in display memory<span class="pno">6-66</span></h2>
+<p>The hardwired write processors are sequenced by the master clock CK. They receive their parameters from the microprocessor bus. They control the X, Y write address, and the DIN, <span class="ov">DW</span>, <span class="ov">MW</span> and <span class="ov">IRQ</span> outputs.</p>
+<p>These hardwired processors operate in continuous mode. In the event of conflicting access to the display memory, the display and refresh processors have priority.</p>
+<p>Since command decoding is synchronous with the CK master clock, any write operation into the (CMD) command register triggers a synchronizing mechanism which engages the circuit for a maximum of 2 CK cycles when the <span class="ov">E</span> input returns high. The circuit remains engaged throughout command execution.</p>
+<p>No further command should be entered as long as bit 2 in STATUS register is low.</p>
+<h3>Vector plotting</h3>
+<p>The internal vector generator makes it possible to modify, within the display memory, all the dots which form the approximation of a straight line segment. All vectors plotted are described by the origin dot and the projections on the axes.</p>
+<p>The starting point co-ordinates are defined by the X, Y register value, prior to the plotting operation. Projections onto the axes are defined as absolute values by the DELTAX and DELTAY registers, with the sign in the command byte that initiates the vector plotting process.</p>
+<p>The vector approximation achieved here is that established by J. F. BRESENHAM ("Algorithm for computer control of a digital plotter"). This algorithm is executed by a hardwired processor which allows for a further vector component dot to be written in each CK clock cycle.</p>
+<p>During plotting, the display memory is addressed by the X, Y registers, which are incremented or decremented.</p>
+<p>On completion of vector plotting, they point to the end of this vector.</p>
+<p>All vectors may be plotted using any of the following line patterns: continuous, dotted, dashed, dash-dotted, according to the 2 LSBs in register CTRL2.</p>
+<p>Irrespective of such patterns, the plotting speed remains unchanged. The "pen down-pen up" statement required for plotting non-continuous lines is controlled by the <span class="ov">DW</span> output.</p>
+<p>For a specified non-continuous line plotted vector, defined by DELTAX, DELTAY, CTRL2, CMD, the <span class="ov">DW</span> sequencing during the plotting process is always the same, irrespective of vector origin and of the nature of previous plots. This feature guarantees that a specified vector can be deleted by plotting it again after moving X and Y to the starting point, and complementing bit 1 in register CTRL1.</p>
+<p>Since the vector plotting initiation command defines the sign of the projections onto the axes, all vectors may be plotted using 4 different commands.</p>
+<p>For increased programming flexibility, the system incorporates 16 different commands, supplemented by a set of 128 commands which make it possible to plot small size vectors by ignoring the DELTAX and DELTAY registers.</p>
+<p>Such commands are as follows:</p>
+<h4>Basic commands</h4>
+<p><code>0 0 0 1 0 X X 1</code> — bit 1: DELTAX sign; bit 2: DELTAY sign (0 if positive, 1 if negative).</p>
+<h4>Commands which allow ignoring the DELTAX or DELTAY registers by considering them as of zero value</h4>
+<p><code>0 0 0 1 0 X X 0</code> — bits 2, 1:</p>
+<table>
+<tr><th>Bit 2</th><th>Bit 1</th><th>Meaning</th></tr>
+<tr><td class="c">0</td><td class="c">0</td><td>DELTAY ignored, DELTAX &gt; 0</td></tr>
+<tr><td class="c">0</td><td class="c">1</td><td>DELTAX ignored, DELTAY &gt; 0</td></tr>
+<tr><td class="c">1</td><td class="c">0</td><td>DELTAX ignored, DELTAY &lt; 0</td></tr>
+<tr><td class="c">1</td><td class="c">1</td><td>DELTAY ignored, DELTAX &lt; 0</td></tr>
+</table>
+<p>Note: Bits 1 and 2 always have the same sign meaning.</p>
+<p>These 8 codes (bits 2, 1, 0) may be summarized by the following direction diagram:</p>
+<table>
+<tr><th>Code</th><th>Direction</th></tr>
+<tr><td>000 (0)</td><td>+X (right)</td></tr>
+<tr><td>001 (1)</td><td>+X, +Y (up-right diagonal)</td></tr>
+<tr><td>010 (2)</td><td>+Y (up)</td></tr>
+<tr><td>011 (3)</td><td>−X, +Y (up-left diagonal)</td></tr>
+<tr><td>100 (4)</td><td>−Y (down)</td></tr>
+<tr><td>101 (5)</td><td>+X, −Y (down-right diagonal)</td></tr>
+<tr><td>110 (6)</td><td>−X (left)</td></tr>
+<tr><td>111 (7)</td><td>−X, −Y (down-left diagonal)</td></tr>
+</table>
+<h4>Commands which allow ignoring the smaller of the two DELTAX and DELTAY registers</h4>
+<p>…by considering it as being equal to the larger one, which is the same as plotting vectors parallel to the axes or diagonals, using a single DELTA register.</p>
+<p><code>0 0 0 1 1 X X X</code> — same direction codes as above.</p>
+<h4>Commands in which the two registers DELTAX and DELTAY may be ignored</h4>
+<p>…by specifying the projections through the CMD register (0 to 3 steps for each projection).</p>
+<p><code>1 ΔX ΔX ΔY ΔY X X X</code> — bits 6–5: ΔX, bits 4–3: ΔY (unsigned integer values); bits 2–0: same direction code as previously.</p>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-66.png"><img src="EF9367_SGS-Thomson/6-66.png" alt="Page 6-66: vector plotting and direction codes" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-66</figcaption></figure>
+</section>
+
+<section class="page" id="p6-67">
+<div class="text">
+<h2>Example: plotting a dotted vector<span class="pno">6-67</span></h2>
+<table>
+<tr><th>Parameter</th><th>Value</th><th>Meaning</th></tr>
+<tr><td>Origin</td><td>X = 47, Y = 75 (decimal)</td><td></td></tr>
+<tr><td>Projections</td><td>DELTAX = 17, DELTAY = 13 (decimal)</td><td></td></tr>
+<tr><td>CMD</td><td>13h</td><td>Basic command, DELTAX &lt; 0, DELTAY &gt; 0</td></tr>
+<tr><td>CTRL1</td><td>03h</td><td>Pen down</td></tr>
+<tr><td>CTRL2</td><td>1h</td><td>Dotted vector: 2 dots on, 2 dots off</td></tr>
+</table>
+<h3>Plotting cycle sequence</h3>
+<p>(It is assumed that the vector generator is not interrupted by the display or refresh cycle.)</p>
+<p>After the <span class="ov">E</span> pulse that writes CMD, the chart shows a synchronization phase and an initialization phase (X, Y stay at 47, 75), then the actual plot, one dot per CK cycle. STATUS bit 2 is low from the command until the end of the plot; <span class="ov">IRQ</span> (if bit 6 of CTRL1 = 1) goes low when the plot ends. <span class="ov">DW</span> is low (dot written) for two dots, high for two dots, and so on:</p>
+<table>
+<tr><th>Dot</th><th>X</th><th>Y</th><th><span class="ov">DW</span></th></tr>
+<tr><td>0 (origin)</td><td>47</td><td>75</td><td>low — written</td></tr>
+<tr><td>1</td><td>46</td><td>76</td><td>low — written</td></tr>
+<tr><td>2</td><td>45</td><td>77</td><td>high</td></tr>
+<tr><td>3</td><td>44</td><td>77</td><td>high</td></tr>
+<tr><td>4</td><td>43</td><td>78</td><td>low — written</td></tr>
+<tr><td>5</td><td>42</td><td>79</td><td>low — written</td></tr>
+<tr><td>6</td><td>41</td><td>80</td><td>high</td></tr>
+<tr><td>7</td><td>40</td><td>80</td><td>high</td></tr>
+<tr><td>8</td><td>39</td><td>81</td><td>low — written</td></tr>
+<tr><td>9</td><td>38</td><td>82</td><td>low — written</td></tr>
+<tr><td>10</td><td>37</td><td>83</td><td>high</td></tr>
+<tr><td>11</td><td>36</td><td>83</td><td>high</td></tr>
+<tr><td>12</td><td>35</td><td>84</td><td>low — written</td></tr>
+<tr><td>13</td><td>34</td><td>85</td><td>low — written</td></tr>
+<tr><td>14</td><td>33</td><td>86</td><td>high</td></tr>
+<tr><td>15</td><td>32</td><td>86</td><td>high</td></tr>
+<tr><td>16</td><td>31</td><td>87</td><td>low — written</td></tr>
+<tr><td>17 (end)</td><td>30</td><td>88</td><td>low — written</td></tr>
+</table>
+<p>The figure plots the same dots between origin (47, 75) and end (30, 88): written dots ("dot on") alternate in pairs with unmodified dots. Dots "origin" and "end" are modified.</p>
+<p class="note">With 17 steps (1 more than a multiple of 4), counting the pattern from the origin or from the end gives the same dots, so this example does not show which end the pattern is anchored to.</p>
+<p>Note: Plotting a vector with DELTAX = DELTAY = 0 writes the dot X, Y in memory. It occupies the vector generator for synchronization, initialization and one write cycle.</p>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-67.png"><img src="EF9367_SGS-Thomson/6-67.png" alt="Page 6-67: dotted vector example" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-67</figcaption></figure>
+</section>
+
+<section class="page" id="p6-68">
+<div class="text">
+<h2>Character and symbol generator; use of light pen circuitry<span class="pno">6-68</span></h2>
+<h3>Character and symbol generator</h3>
+<p>The character generator operates in the same way as the vector generator, i.e. through incrementing or decrementing the X, Y registers, in conjunction with a <span class="ov">DW</span> output control.</p>
+<p>It receives parameters from the CSIZE, CTRL2 and CMD registers. The characters plotted are selected, according to the CMD value, out of 98 matrices (97 8-dot high × 5-dot wide rectangular matrices, and one 4 dot × 4 dot matrix) defined in an internal ROM. Two scaling factors may be applied to the characters plotted using X and Y defined by the CSIZE register. The characters may be tilted, according to the content of register CTRL2.</p>
+<h4>Basic matrix</h4>
+<p>Upon completion of a character writing process, the X and Y registers are positioned for writing a further character next to the previous one, with a 1 dot spacing, i.e. Y is restored to its original value and X is incremented by 6.</p>
+<p class="note">Figure: the 5 × 8 matrix for CMD = 41h ("A" in the standard ROM version), from origin (bottom-left) to end (one column to the right of the matrix). Legend: • unchanged dots, ⊙ altered dots, × computed dots not defined in the ROM (not modifiable) — the sixth (spacing) column and the eighth (bottom) row.</p>
+<h4>Scaling factors</h4>
+<p>Each individual dot in the 5 × 8 basic matrix may be replaced by a P × Q size block.</p>
+<ul>
+<li>P: X co-ordinate scaling factor</li>
+<li>Q: Y co-ordinate scaling factor</li>
+</ul>
+<p>The character size becomes 5P × 8Q. Upon completion of the writing process, X is incremented by 6P. The CK clock cycle count required is 6P × 8Q.</p>
+<p>P and Q may each take values from 1 through 16. They are defined by the CSIZE register. Each value is encoded on 4 bits, value 16 being encoded as 0h.</p>
+<p>In register CSIZE, P is encoded on the 4 MSBs and Q on the 4 LSBs.</p>
+<p>Among the 97 rectangular matrices available in the standard ROM, 96 correspond to CMD values ranging from 20h to 7Fh, and the 97th matrix to 0Ah. In the standard version, these values correspond to the 96 printable characters in the ASCII set. The 97th character is a 5P × 8Q block which may be used for deleting the other characters.</p>
+<p>The 98th code (0Bh) is used to plot a 4P × 4Q graphic block. It locates X, Y, without spacing for the next symbol. Such a block makes it possible to pad uniform areas on the screen.</p>
+<p class="note">Figure: the 4 × 4 block from origin to end; all 16 dots are modified, and the end position (× computed dot not defined in ROM, not modifiable) is at the right of the bottom row.</p>
+<h4>Tilted characters</h4>
+<p>All characters may be modified to produce tilted characters or to mark the vertical co-ordinate with straight or tilted type symbols. Such changes may be achieved using bits 2 and 3 in register CTRL2.</p>
+<p>Note: Scaling factors P and Q are always applied within the co-ordinates of the character before conversion.</p>
+<h4>Character deletion</h4>
+<p>A character may be deleted using either the same command code or command code 0Ah. In either case, bit 1 in register CTRL1 should be inverted, the origin should be the same as prior to a character plotting operation, as should the scaling factors.</p>
+<p>Note: Vector generator and character generator operate in similar ways:</p>
+<table>
+<tr><th></th><th>Vector</th><th>Character</th></tr>
+<tr><td>Dimensions</td><td>DELTAX, DELTAY</td><td>CSIZE, tilting</td></tr>
+<tr><td><span class="ov">DW</span> modulation</td><td>Type of line</td><td>Character code</td></tr>
+</table>
+<h3>Use of light pen circuitry</h3>
+<p>A rising edge on the LPCK input is used to sample the current display address in the XLP and YLP registers, provided that this edge is present in the frame immediately following loading of the 08h or 09h code into the CMD register.</p>
+<p>Here, the frame origin is counted starting with the VB falling edge. With code 08h, the <span class="ov">MW</span> output recopies the BLK signal from the frame origin up to the rising edge on the LPCK input, or when VB starts rising again, if the LPCK input remains low for the entire frame. With code 09h, the <span class="ov">MW</span> output is not activated.</p>
+<p>The YLP address is 8-bit coded since there are 256 display lines in each frame. The XLP address is 6-bit coded since there are 64 display cycles in each line.</p>
+<p>These 6 bits left-justified in register XLP indicate the number of the segment (h = 0 to 63) to which the point indicated by the light pen belongs.</p>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-68.png"><img src="EF9367_SGS-Thomson/6-68.png" alt="Page 6-68: character generator" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-68</figcaption></figure>
+</section>
+
+<section class="page" id="p6-69">
+<div class="text">
+<h2>Light pen (cont.), screen blanking, memory access, interrupts<span class="pno">6-69</span></h2>
+<p>The address sampled into XLP corresponds to the current memory cycle. Dots detected by the light pen were addressed in the memory during the previous cycle. Hence, 1 should be subtracted from bit 2 in XLP register where the light pen electronic circuitry does not produce any additional delay.</p>
+<p>If the rising edge on input LPCK occurs while VB is low, then the LSB in XLP is set high. This bit acts as a status signal which is reset to the low state by reading register XLP or YLP.</p>
+<p>The rising edge first received (LPCK or VB) sets bit 0 in STATUS register high. An interrupt is initiated if bit 4 in CTRL1 is high.</p>
+<p>When commands 08h or 09h have been decoded, bit 2 of the status register goes high (circuit ready for any further command) and bit 0 goes low (light pen operating sequence underway).</p>
+<h3>Screen blanking commands</h3>
+<p>Three commands (04h, 06h, 07h) will set the whole display memory to a status corresponding to a "black display screen" condition. Another command (0Ch) may be used to set the whole memory to a status other than black (this condition being determined by bit 1 in register CTRL1).</p>
+<p>The 4 commands outlined above use the planned scanning of the memory addresses achieved by the display stage. The X and Y registers are not affected by commands 04h and 0Ch. Hence, the time required is that corresponding to one frame (FMAT = 0 or <span class="ov">CK</span>) or two frames (FMAT = 1 or CK). The time corresponding to the completion of the frame currently executing when the CMD register is loaded, should be added to the above time.</p>
+<p>For the screen blanking process, the frame origin is counted starting with the VB falling edge. The only signals affected here are the <span class="ov">DW</span> output, which remains low when VB is low, and the DIN output which is forced high where the 04h, 06h and 07h commands are entered.</p>
+<p>Such commands are activated without requiring action by WO input or bit 2 in register CTRL1. While these commands are executing, bit 2 in STATUS register remains low.</p>
+<h3>External request for display memory access (<span class="ov">MW</span> output)</h3>
+<p>On writing code 0Fh into the CMD register, the <span class="ov">MW</span> output is set low by the circuitry, during the next free memory cycle.</p>
+<p>Apart from the display and refresh periods, this cycle is the first complete cycle that occurs after input <span class="ov">E</span> is reset high.</p>
+<p>During this cycle, those addresses output on DAD and MSL correspond to the X and Y register contents: <span class="ov">DW</span> is high, <span class="ov">ALL</span> is high.</p>
+<p>Should the memory be engaged in a display or refresh operation, (which is the case when <span class="ov">ALL</span> is low), then this cycle is postponed to be executed after <span class="ov">ALL</span> is reset high. The maximum waiting time is thus 64 cycles.</p>
+<p>The <span class="ov">MW</span> signal may be used e.g. for performing a read or write operation into a register located between the display memory and the microprocessor bus.</p>
+<h3>Interrupts operation</h3>
+<p>An interrupt may be initiated by three situations denoted by internal signals:</p>
+<ul>
+<li>Circuit ready for a further command</li>
+<li>Vertical blanking signal</li>
+<li>Light pen sequence completed.</li>
+</ul>
+<p>These three signals appear in real time in the STATUS register (bits 0, 1, 2). Each signal is cross-referenced to a mask bit in the register CTRL1 (bits 4, 5, 6).</p>
+<p>If the mask bit is high, the first rising edge that occurs on the interrupt initiating signal sets the related interrupt flip-flop circuit high.</p>
+<p>The outputs from these three flip-flop circuits appear in the STATUS register (bits 4, 5, 6). If one flip-flop circuit is high, bit 7 in the STATUS register is high, and pin <span class="ov">IRQ</span> is forced low.</p>
+<p>A read operation in the STATUS register at address 0h resets its 4 MSBs low, after input <span class="ov">E</span> is reset high (a read at address Fh maintains their value).</p>
+<p>The three interrupt control flip-flops are duplicated to prevent the loss of an interrupt coming during a read cycle of the STATUS register.</p>
+<p>The status of bits 4, 5 and 6 corresponds to the interrupt control flip-flop circuit output, before input <span class="ov">E</span> goes low.</p>
+<p>An interrupt coming during a read cycle of the STATUS register does not appear in bits 4, 5 and 6 during this read sequence, but during the following one. However, it may appear in bits 0, 1, 2 or on pin <span class="ov">IRQ</span>.</p>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-69.png"><img src="EF9367_SGS-Thomson/6-69.png" alt="Page 6-69" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-69</figcaption></figure>
+</section>
+
+<section class="page" id="p6-70">
+<div class="text">
+<h2>Table 1 — Register address; Table 2 — Command register<span class="pno">6-70</span></h2>
+<h3>Table 1 — Register address</h3>
+<table>
+<tr><th>A3</th><th>A2</th><th>A1</th><th>A0</th><th>Hex</th><th>Read (R/<span class="ov">W</span> = 1)</th><th>Write (R/<span class="ov">W</span> = 0)</th><th>Bits</th></tr>
+<tr><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>STATUS</td><td>CMD</td><td>8</td></tr>
+<tr><td>0</td><td>0</td><td>0</td><td>1</td><td>1</td><td colspan="2">CTRL1 (write control and interrupt control)</td><td>7</td></tr>
+<tr><td>0</td><td>0</td><td>1</td><td>0</td><td>2</td><td colspan="2">CTRL2 (vector and symbol type control)</td><td>4</td></tr>
+<tr><td>0</td><td>0</td><td>1</td><td>1</td><td>3</td><td colspan="2">CSIZE (character size)</td><td>8</td></tr>
+<tr><td>0</td><td>1</td><td>0</td><td>0</td><td>4</td><td colspan="2">Reserved</td><td>–</td></tr>
+<tr><td>0</td><td>1</td><td>0</td><td>1</td><td>5</td><td colspan="2">DELTAX</td><td>8</td></tr>
+<tr><td>0</td><td>1</td><td>1</td><td>0</td><td>6</td><td colspan="2">Reserved</td><td>–</td></tr>
+<tr><td>0</td><td>1</td><td>1</td><td>1</td><td>7</td><td colspan="2">DELTAY</td><td>8</td></tr>
+<tr><td>1</td><td>0</td><td>0</td><td>0</td><td>8</td><td colspan="2">X MSBs</td><td>4</td></tr>
+<tr><td>1</td><td>0</td><td>0</td><td>1</td><td>9</td><td colspan="2">X LSBs</td><td>8</td></tr>
+<tr><td>1</td><td>0</td><td>1</td><td>0</td><td>A</td><td colspan="2">Y MSBs</td><td>4</td></tr>
+<tr><td>1</td><td>0</td><td>1</td><td>1</td><td>B</td><td colspan="2">Y LSBs</td><td>8</td></tr>
+<tr><td>1</td><td>1</td><td>0</td><td>0</td><td>C</td><td>XLP (light pen)</td><td>Reserved</td><td>7</td></tr>
+<tr><td>1</td><td>1</td><td>0</td><td>1</td><td>D</td><td>YLP (light pen)</td><td>Reserved</td><td>8</td></tr>
+<tr><td>1</td><td>1</td><td>1</td><td>0</td><td>E</td><td colspan="2">Reserved</td><td>–</td></tr>
+<tr><td>1</td><td>1</td><td>1</td><td>1</td><td>F</td><td>STATUS</td><td>Reserved</td><td>8</td></tr>
+</table>
+<p>Reserved: These addresses are reserved for future versions of the circuit. In read mode, output buffers D0–D7 force a high state on the data bus.</p>
+<h3>Table 2 — Command register</h3>
+<p>Rows are the low nibble (b3 b2 b1 b0), columns the high nibble (b7 b6 b5 b4).</p>
+<h4>Column 0 (b7–b4 = 0000): control commands</h4>
+<table>
+<tr><th>Code</th><th>Command</th></tr>
+<tr><td>00h</td><td>Set bit 1 of CTRL1: pen selection</td></tr>
+<tr><td>01h</td><td>Clear bit 1 of CTRL1: eraser selection</td></tr>
+<tr><td>02h</td><td>Set bit 0 of CTRL1: pen/eraser down selection</td></tr>
+<tr><td>03h</td><td>Clear bit 0 of CTRL1: pen/eraser up selection</td></tr>
+<tr><td>04h</td><td>Clear screen</td></tr>
+<tr><td>05h</td><td>X and Y registers reset to 0</td></tr>
+<tr><td>06h</td><td>X and Y reset to 0 and clear screen</td></tr>
+<tr><td>07h</td><td>Clear screen, set CSIZE to code "minsize". All other registers reset to 0 (except XLP, YLP)</td></tr>
+<tr><td>08h</td><td>Light-pen initialization (<span class="ov">WHITE</span> forced low)</td></tr>
+<tr><td>09h</td><td>Light-pen initialization</td></tr>
+<tr><td>0Ah</td><td>5 × 8 block drawing (size according to CSIZE)</td></tr>
+<tr><td>0Bh</td><td>4 × 4 block drawing (size according to CSIZE)</td></tr>
+<tr><td>0Ch</td><td>Screen scanning: pen or eraser as defined by CTRL1</td></tr>
+<tr><td>0Dh</td><td>X register reset to 0</td></tr>
+<tr><td>0Eh</td><td>Y register reset to 0</td></tr>
+<tr><td>0Fh</td><td>Direct image memory access request for the next free cycle</td></tr>
+</table>
+<h4>Column 1 (b7–b4 = 0001): vectors</h4>
+<ul>
+<li>10h–17h: vector generation (for b2, b1, b0 see small vector definition).</li>
+<li>18h–1Fh: special direction vectors (for b2, b1, b0 see small vector definition).</li>
+</ul>
+<h4>Columns 2–7 (20h–7Fh): characters</h4>
+<table>
+<tr><th>b3–b0</th><th class="c">2</th><th class="c">3</th><th class="c">4</th><th class="c">5</th><th class="c">6</th><th class="c">7</th></tr>
+<tr><td>0</td><td class="c">SPACE</td><td class="c">0</td><td class="c">@</td><td class="c">P</td><td class="c">`</td><td class="c">p</td></tr>
+<tr><td>1</td><td class="c">!</td><td class="c">1</td><td class="c">A</td><td class="c">Q</td><td class="c">a</td><td class="c">q</td></tr>
+<tr><td>2</td><td class="c">"</td><td class="c">2</td><td class="c">B</td><td class="c">R</td><td class="c">b</td><td class="c">r</td></tr>
+<tr><td>3</td><td class="c">#</td><td class="c">3</td><td class="c">C</td><td class="c">S</td><td class="c">c</td><td class="c">s</td></tr>
+<tr><td>4</td><td class="c">$</td><td class="c">4</td><td class="c">D</td><td class="c">T</td><td class="c">d</td><td class="c">t</td></tr>
+<tr><td>5</td><td class="c">%</td><td class="c">5</td><td class="c">E</td><td class="c">U</td><td class="c">e</td><td class="c">u</td></tr>
+<tr><td>6</td><td class="c">&amp;</td><td class="c">6</td><td class="c">F</td><td class="c">V</td><td class="c">f</td><td class="c">v</td></tr>
+<tr><td>7</td><td class="c">'</td><td class="c">7</td><td class="c">G</td><td class="c">W</td><td class="c">g</td><td class="c">w</td></tr>
+<tr><td>8</td><td class="c">(</td><td class="c">8</td><td class="c">H</td><td class="c">X</td><td class="c">h</td><td class="c">x</td></tr>
+<tr><td>9</td><td class="c">)</td><td class="c">9</td><td class="c">I</td><td class="c">Y</td><td class="c">i</td><td class="c">y</td></tr>
+<tr><td>A</td><td class="c">*</td><td class="c">:</td><td class="c">J</td><td class="c">Z</td><td class="c">j</td><td class="c">z</td></tr>
+<tr><td>B</td><td class="c">+</td><td class="c">;</td><td class="c">K</td><td class="c">[</td><td class="c">k</td><td class="c">{</td></tr>
+<tr><td>C</td><td class="c">,</td><td class="c">&lt;</td><td class="c">L</td><td class="c">\</td><td class="c">l</td><td class="c">¦</td></tr>
+<tr><td>D</td><td class="c">–</td><td class="c">=</td><td class="c">M</td><td class="c">]</td><td class="c">m</td><td class="c">}</td></tr>
+<tr><td>E</td><td class="c">.</td><td class="c">&gt;</td><td class="c">N</td><td class="c">↑</td><td class="c">n</td><td class="c">‾</td></tr>
+<tr><td>F</td><td class="c">/</td><td class="c">?</td><td class="c">O</td><td class="c">←</td><td class="c">o</td><td class="c">▒</td></tr>
+</table>
+<p class="note">5Eh prints as an up arrow, 5Fh as a left arrow, 7Ch as a broken bar, 7Eh as an overbar and 7Fh as a checkered block (see the scan).</p>
+<h4>Columns 8–F (80h–FFh): small vector definition</h4>
+<table>
+<tr><th>b7</th><th>b6 b5</th><th>b4 b3</th><th>b2 b1 b0</th></tr>
+<tr><td class="c">1</td><td class="c">|ΔX|</td><td class="c">|ΔY|</td><td class="c">Direction</td></tr>
+</table>
+<p>Dimension:</p>
+<table>
+<tr><th>ΔX or ΔY</th><th>Vector length</th></tr>
+<tr><td>0 0</td><td>0 step</td></tr>
+<tr><td>0 1</td><td>1 step</td></tr>
+<tr><td>1 0</td><td>2 steps</td></tr>
+<tr><td>1 1</td><td>3 steps</td></tr>
+</table>
+<p>Direction: same 8 codes as on page 6-66 — 000 right (+X), 001 up-right, 010 up (+Y), 011 up-left, 100 down (−Y), 101 down-right, 110 left (−X), 111 down-left.</p>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-70.png"><img src="EF9367_SGS-Thomson/6-70.png" alt="Page 6-70: register address and command register tables" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-70</figcaption></figure>
+</section>
+
+<section class="page" id="p6-71">
+<div class="text">
+<h2>Other registers; types of character orientations<span class="pno">6-71</span></h2>
+<h3>STATUS register (read only)</h3>
+<table>
+<tr><th>Bit</th><th>Meaning</th><th></th></tr>
+<tr><td>0</td><td>HIGH = light-pen sequence ended</td><td rowspan="3">These 3 bits are not latched and not masked</td></tr>
+<tr><td>1</td><td>HIGH = vertical blanking (idem on pin VB)</td></tr>
+<tr><td>2</td><td>HIGH = ready for a new command; LOW = busy</td></tr>
+<tr><td>3</td><td>HIGH = pen out of display window (logical OR of the 6 MSBs of the X and Y registers)</td><td></td></tr>
+<tr><td>4</td><td>HIGH = light-pen sequence ended IRQ (if enabled)</td><td rowspan="3">These 3 bits are reset after a read cycle of the status register at address 0h</td></tr>
+<tr><td>5</td><td>HIGH = vertical blanking IRQ (if enabled)</td></tr>
+<tr><td>6</td><td>HIGH = ready for a new command IRQ (if enabled)</td></tr>
+<tr><td>7</td><td>IRQ: logical OR of bits 4, 5, 6; HIGH when <span class="ov">IRQ</span> output is low</td><td></td></tr>
+</table>
+<h3>Control register 1 (read/write)</h3>
+<table>
+<tr><th>Bit</th><th>Meaning</th></tr>
+<tr><td>0</td><td>HIGH = pen down; LOW = pen up (control <span class="ov">DW</span> output)</td></tr>
+<tr><td>1</td><td>HIGH = pen; LOW = eraser (control DIN output)</td></tr>
+<tr><td>2</td><td>HIGH = high speed write: no video (BLK output is high, mini. of memory refresh cycles)</td></tr>
+<tr><td>3</td><td>HIGH = cyclic screen (memory display write even if bit 3 of the status register is high)</td></tr>
+<tr><td>4</td><td>HIGH = enable end of the light pen sequence IRQ (interrupt mask)</td></tr>
+<tr><td>5</td><td>HIGH = enable VB IRQ (interrupt mask)</td></tr>
+<tr><td>6</td><td>HIGH = enable ready for a new command IRQ (interrupt mask)</td></tr>
+<tr><td>7</td><td>Not used (0 for reading)</td></tr>
+</table>
+<h3>Control register 2 (read/write)</h3>
+<ul>
+<li>Bits 7–4: not used (always read as 0).</li>
+<li>Bit 3: HIGH = character on vertical axis.</li>
+<li>Bit 2: HIGH = tilted character.</li>
+<li>Bits 1–0: type of vectors:</li>
+</ul>
+<table>
+<tr><th>b1</th><th>b0</th><th>Type of vectors</th><th>Pattern</th></tr>
+<tr><td class="c">0</td><td class="c">0</td><td>continuous</td><td></td></tr>
+<tr><td class="c">0</td><td class="c">1</td><td>dotted</td><td>2 dots on, 2 dots off</td></tr>
+<tr><td class="c">1</td><td class="c">0</td><td>dashed</td><td>4 dots on, 4 dots off</td></tr>
+<tr><td class="c">1</td><td class="c">1</td><td>dotted-dashed</td><td>10 dots on, 2 dots off, 2 dots on, 2 dots off</td></tr>
+</table>
+<h3>Types of character orientations</h3>
+<p>The figure shows the character "A" drawn with different CTRL2 bit 3 (b3) and bit 2 (b2) settings, marking the initial and final X, Y register positions (the final position is one character cell further along the writing direction):</p>
+<ul>
+<li>b3 = 0, b2 = 0, CSIZE = 11h: upright character, writing to the right.</li>
+<li>b3 = 0, b2 = 1, CSIZE = 11h: tilted (sheared) character, writing to the right.</li>
+<li>b3 = 1, b2 = 0, CSIZE = 11h: character rotated onto the vertical axis, writing upwards.</li>
+<li>b3 = 1, b2 = 1, CSIZE = 11h: tilted character on the vertical axis.</li>
+<li>b3 = 0, b2 = 0, CSIZE = 22h: upright character at double size.</li>
+<li>b3 = 0, b2 = 1, CSIZE = 22h: tilted character at double size.</li>
+</ul>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-71.png"><img src="EF9367_SGS-Thomson/6-71.png" alt="Page 6-71: register summaries and character orientations" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-71</figcaption></figure>
+</section>
+
+<section class="page" id="p6-72">
+<div class="text">
+<h2>CSIZE, X/Y and XLP/YLP register layouts<span class="pno">6-72</span></h2>
+<h3>C-SIZE register (read/write)</h3>
+<p>Bits 7–4: P, scaling factor on X axis. Bits 3–0: Q, scaling factor on Y axis.</p>
+<p>P and Q may take any value between 1 and 16. This value is given by the leftmost or rightmost 4 bits for P and Q respectively. Binary value (0) means 16.</p>
+<h3>X and Y registers (read/write)</h3>
+<ul>
+<li>MSBs register: bits 3–0 used (bits 7–4 not used).</li>
+<li>LSBs register: bits 7–0.</li>
+</ul>
+<p>The 4 leftmost MSBs are always 0.</p>
+<h3>XLP and YLP registers</h3>
+<table>
+<tr><th>Register</th><th>Bits</th><th>Meaning</th></tr>
+<tr><td rowspan="3">XLP</td><td>7–2</td><td>6 bit XLP value</td></tr>
+<tr><td>1</td><td>always 0</td></tr>
+<tr><td>0</td><td>Status bit indicating if a rising edge has been applied on LPCK during the first complete frame following light-pen initialization. This bit is reset by a read on XLP or YLP.</td></tr>
+<tr><td>YLP</td><td>7–0</td><td>8 bit YLP value</td></tr>
+</table>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-72.png"><img src="EF9367_SGS-Thomson/6-72.png" alt="Page 6-72" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-72</figcaption></figure>
+</section>
+
+<section class="page" id="p6-73">
+<div class="text">
+<h2>ASCII character generator (5 × 8 matrix)<span class="pno">6-73</span></h2>
+<p>Dot-matrix drawings of the 96 characters of the internal ROM, codes 20h to 7Fh, arranged by low nibble (rows, b3–b0) and high nibble (columns 2–7, b7–b4), in the same layout as the character part of Table 2 on page 6-70. Each character is drawn on its 5 × 8 grid.</p>
+<p class="note">The glyph shapes are only in the scan. The emulator's copy of this font is in <code>lib/chipsex/thomson/ef9367_font.hpp</code>.</p>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-73.png"><img src="EF9367_SGS-Thomson/6-73.png" alt="Page 6-73: ASCII character generator dot matrices" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-73</figcaption></figure>
+</section>
+
+<section class="page" id="p6-74">
+<div class="text">
+<h2>Example of a monochrome application: 512 × 512 or 416 × 512<span class="pno">6-74</span></h2>
+<p>Schematic: the GDP with one memory plane of 512 × 512 bits (2 × 8 16 K-bit chips). A 3 to 8 decoder driven by MSL0–2 selects the chip to write; <span class="ov">RAS</span>/<span class="ov">CAS</span> are derived from the GDP signals; DAD0–DAD6 drive the memory address lines A0–A6 through buffers. The memory output feeds an 8-bit shift register, then a video mixer giving the composite video output. A generator of 1.5 MHz clocks, from a 12 MHz crystal high-speed clock, drives the GDP CK and the shift register. The GDP connects to an 8 or 16 bit microprocessor bus (D0–D7 data, A0–A3 address, R/<span class="ov">W</span>, <span class="ov">E</span>, <span class="ov">IRQ</span> control).</p>
+<p>Note:</p>
+<ul>
+<li>FMAT = V<sub>CC</sub>: 512 × 512 resolution, 50 Hz 625 line interlaced scanning.</li>
+<li>FMAT = CK: 416 × 512 resolution, 60 Hz 525 line interlaced scanning.</li>
+</ul>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-74.png"><img src="EF9367_SGS-Thomson/6-74.png" alt="Page 6-74: monochrome application schematic" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-74</figcaption></figure>
+</section>
+
+<section class="page" id="p6-75">
+<div class="text">
+<h2>Example of a color application: 208 × 512 or 256 × 512<span class="pno">6-75</span></h2>
+<p>Eight colours may be obtained from the three basic colours red (R), green (G), blue (B).</p>
+<p>Schematic: three identical memory planes (R, G, B), each 256 × 512 bits (8 × 16 K-bit chips), addressed in parallel by the GDP through a 3 to 8 decoder and buffers. Three identical registers and 8-bit shift registers produce the R, G and B outputs plus synchro. A pixel colour register written from the microprocessor bus supplies the data written into the three planes. A generator of 1.5 MHz clocks from a 12 MHz crystal high-speed clock drives the system. The GDP connects to an 8 or 16 bit microprocessor bus.</p>
+<p>Note:</p>
+<ul>
+<li>FMAT = V<sub>SS</sub>: 256 × 512 resolution, 50 Hz 625 line non-interlaced scanning.</li>
+<li>FMAT = <span class="ov">CK</span>: 208 × 512 resolution, 60 Hz 525 line non-interlaced scanning.</li>
+</ul>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-75.png"><img src="EF9367_SGS-Thomson/6-75.png" alt="Page 6-75: color application schematic" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-75</figcaption></figure>
+</section>
+
+<section class="page" id="p6-76">
+<div class="text">
+<h2>Example of a monochrome, multipage application: 512 × 1024 or 416 × 1024<span class="pno">6-76</span></h2>
+<p>(See page 30 [6-78] for MUX command law.)</p>
+<p>Schematic: two pages of 512 × 1024 (or 416 × 1024) bits in 16 × 64 K-bit chips. A 4 to 16 decoder, driven by the latched MSL bits and page selection, selects the chip to write. Multiplexers driven by CMD1 and CMD2 map DAD0–DAD6, X9 and MSL3 onto the memory address lines A0–A7 (see the MUX command law on page 6-78). The memory output feeds a 16-bit shift register and a video mixer giving the composite video. A generator of 1.5 MHz clocks from a 24 MHz crystal high-speed clock drives the system.</p>
+<p>Note:</p>
+<ul>
+<li>FMAT = V<sub>CC</sub>: 512 × 1024 resolution, 50 Hz 625 line interlaced scanning.</li>
+<li>FMAT = CK: 416 × 1024 resolution, 60 Hz 525 line interlaced scanning.</li>
+</ul>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-76.png"><img src="EF9367_SGS-Thomson/6-76.png" alt="Page 6-76: multipage 512 x 1024 application schematic" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-76</figcaption></figure>
+</section>
+
+<section class="page" id="p6-77">
+<div class="text">
+<h2>Example of a monochrome, multipage application: 512 × 640 or 416 × 640<span class="pno">6-77</span></h2>
+<p>(See page 30 [6-78] for PROM encoding.)</p>
+<p>Schematic: three pages of 512 × 640 (or 416 × 640) bits in 10 × 64 K-bit chips. A transcoding PROM converts the horizontal address bits into a one-of-ten chip selection (through a 4 to 10 BCD decoder) and a one-of-64 segment address (see PROM coding principles on page 6-78). Multiplexers and page selection map the address bits onto A1–A6 and A7. The memory output feeds a 10-bit shift register and a video mixer giving the composite video. A generator of 1.5 MHz clocks from a 15 MHz crystal high-speed clock drives the system.</p>
+<p>Note:</p>
+<ul>
+<li>FMAT = V<sub>CC</sub>: 512 × 640 resolution, 50 Hz 625 line interlaced scanning.</li>
+<li>FMAT = CK: 416 × 640 resolution, 60 Hz 525 line interlaced scanning.</li>
+</ul>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-77.png"><img src="EF9367_SGS-Thomson/6-77.png" alt="Page 6-77: multipage 512 x 640 application schematic" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-77</figcaption></figure>
+</section>
+
+<section class="page" id="p6-78">
+<div class="text">
+<h2>MUX command law; PROM coding principles<span class="pno">6-78</span></h2>
+<h3>MUX command law</h3>
+<p>Following table indicates MUX command principles.</p>
+<table>
+<tr><th colspan="2">Read cycles</th><th colspan="2">Write cycles</th><th rowspan="2">Output address bit</th><th rowspan="2">Comment</th></tr>
+<tr><th><span class="ov">RAS</span></th><th><span class="ov">CAS</span></th><th><span class="ov">RAS</span></th><th><span class="ov">CAS</span></th></tr>
+<tr><td>DAD6</td><td>DAD6</td><td>DAD6</td><td>DAD6</td><td>A<sub>0</sub></td><td>No MUX</td></tr>
+<tr><td>DAD5 (h<sub>0</sub>)</td><td>DAD5</td><td>DAD4 (X<sub>4</sub>)</td><td>DAD5</td><td>A<sub>1</sub></td><td rowspan="6">These six MUX are driven identically by CMD1</td></tr>
+<tr><td>DAD4 (h<sub>1</sub>)</td><td>DAD4</td><td>DAD3 (X<sub>5</sub>)</td><td>DAD4</td><td>A<sub>2</sub></td></tr>
+<tr><td>DAD3 (h<sub>2</sub>)</td><td>DAD3</td><td>DAD2 (X<sub>6</sub>)</td><td>DAD3</td><td>A<sub>3</sub></td></tr>
+<tr><td>DAD2 (h<sub>3</sub>)</td><td>DAD2</td><td>DAD1 (X<sub>7</sub>)</td><td>DAD2</td><td>A<sub>4</sub></td></tr>
+<tr><td>DAD1 (h<sub>4</sub>)</td><td>DAD1</td><td>DAD0 (X<sub>8</sub>)</td><td>DAD1</td><td>A<sub>5</sub></td></tr>
+<tr><td>DAD0 (h<sub>5</sub>)</td><td>DAD0</td><td>X<sub>9</sub></td><td>DAD0</td><td>A<sub>6</sub></td></tr>
+<tr><td>MSL3</td><td>PAGE</td><td>MSL3</td><td>PAGE</td><td>A<sub>7</sub></td><td>Driven by CMD2</td></tr>
+</table>
+<h3>PROM coding principles</h3>
+<p>The PROM coding consists in the use of the 10 horizontal address bits (X<sub>0</sub>, …, X<sub>9</sub>) to access the 640 pixels (organized in 64 segments of 10 pixels each).</p>
+<p>The 4 bits (b<sub>0</sub>, b<sub>1</sub>, b<sub>2</sub>, b<sub>3</sub>) are coding decimal numbers. Parity is maintained by BCD coding; X<sub>0</sub> signal is therefore not coded inside the PROM and provides directly b<sub>0</sub>.</p>
+<p><strong>Example:</strong> Considering the pixel with decimal abscissa X = 378 (17A in hexadecimal). This pixel is inside the 38th segment (h = 37 dec. or 25 hex.) with an abscissa x = 8.</p>
+<p>The binary number 0101111010 (17A hex.) must be encoded into 1001011000 (258 hex.).</p>
+<p>This principle allows transcoding of all horizontal address values. Transcoding must only be active (PROM selection) during write cycles (<span class="ov">ALL</span> = 1) when horizontal addresses are output (<span class="ov">RAS</span>).</p>
+<p>Note: This transcoding system may be adapted to other horizontal resolutions as 320, 384, 768. Horizontal resolutions are multiples of 64.</p>
+<p class="note">Diagram: X<sub>0</sub> passes straight through to b<sub>0</sub>; X<sub>1</sub>–X<sub>9</sub> address the PROM, whose outputs are b<sub>1</sub>–b<sub>3</sub> (with b<sub>0</sub>: one-of-ten chip selection) and h<sub>0</sub>–h<sub>5</sub> (one-of-64 segment selection).</p>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-78.png"><img src="EF9367_SGS-Thomson/6-78.png" alt="Page 6-78: MUX command law and PROM coding" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-78</figcaption></figure>
+</section>
+
+<section class="page" id="p6-79">
+<div class="text">
+<h2>Physical dimensions<span class="pno">6-79</span></h2>
+<p>Case CB-182, 40 pins: drawings of the C suffix ceramic package and the P suffix plastic package, with the package outline and its dimensions.</p>
+<p class="note">The dimensions are only legible in the scan.</p>
+</div>
+<figure class="scan"><a href="EF9367_SGS-Thomson/6-79.png"><img src="EF9367_SGS-Thomson/6-79.png" alt="Page 6-79: physical dimensions" loading="lazy" width="1728" height="2432"></a><figcaption>Scan of page 6-79</figcaption></figure>
+</section>
+
+
+</main>
+</body>
+</html>

@@ -80,9 +80,11 @@ static inline uint8_t avdc_dots_per_character(uint8_t pio_b) {
 }
 
 static inline uint32_t avdc_dot_clock_hz(uint8_t pio_b) {
-    /* GDP schematic: CA7 selects the 18 MHz (80-column) or 24 MHz
-       (132-column) DCLK path feeding the SCB2675. */
-    return (pio_b & 0x80u) ? 24000000u : 18000000u;
+    /* Port 32h (PIO B) bit 7 is the "24 / 16 MHz text video clock" (Partner
+       user manual, Appendix D): 16 MHz for 80 columns, 24 MHz for 132.  With
+       the firmware's AVDC timing both give a 63 us line and a 50 Hz frame
+       (Appendix A): 112 x 9 dots at 16 MHz, 190 x 8 dots at 24 MHz. */
+    return (pio_b & 0x80u) ? 24000000u : 16000000u;
 }
 
 static inline bool gdp_trace_enabled() {
@@ -258,6 +260,20 @@ void partner_gdp::reset()
         terminal_->reset();
 }
 
+uint64_t partner_gdp::sio_serial_clock_hz(sio_port_id port) const
+{
+    /* The GDP keyboard cable on SIO 1 channel A is an asynchronous 300-baud
+       line (Partner WFG/2FG/1FG user manual, Appendix A: "Serijski kanal za
+       tipkovnico - asinhroni, 300 Baudov"). The
+       firmware programs every channel x16 (boot ROM table at 02B6h,
+       WR4 = 44h), so the channel needs a 4.8 kHz clock; the other channels
+       keep 153.6 kHz (9600 baud). The boot's keyboard beeps -- console text
+       decoded by the keyboard as commands -- are paced by this line. */
+    if (port == sio_port_id::sio1_a)
+        return 4800u;
+    return partner::sio_serial_clock_hz(port);
+}
+
 void partner_gdp::tick()
 {
     partner::tick();
@@ -277,7 +293,8 @@ void partner_gdp::tick()
         // channel A. Keep the key path on that real channel so the SIO's RX
         // interrupt machinery remains responsible for delivering characters.
         if (z80sio_line_receive(&sio, Z80SIO_CHANNEL_A, key_fifo_.front(),
-                                get_tick_count(), 4000000, 153600)) {
+                                get_tick_count(), 4000000,
+                                sio_serial_clock_hz(sio_port_id::sio1_a))) {
             key_fifo_.pop_front();
             request_sio_service();
         }
@@ -353,16 +370,23 @@ void partner_gdp::render_to(display &disp)
         (raw_serial_.find("CP/M V3.0 Loader") != std::string::npos);
 
     // 1) GDP boot plane (EF9367):
-    // Partner GDP composes graphics in a 1056x624 visible raster where the
-    // 1024x512 EF plane is centered. Map that "full raster" into our display.
-    constexpr int FULL_W = 1056;
+    // Partner GDP composes graphics in a 1080x624 visible raster where the
+    // 1024x512 EF plane is centered.  The width is the 80-column text line
+    // (80 x 9 dots at 16 MHz = 1080 periods of 24 MHz).  Map that "full
+    // raster" into our display.
+    constexpr int FULL_W = 1080;
     constexpr int FULL_H = 624;
     constexpr int GFX_W = 1024;
     constexpr int GFX_H = 512;
-    constexpr int GFX_OFF_X = (FULL_W - GFX_W) / 2; // 16
+    constexpr int GFX_OFF_X = (FULL_W - GFX_W) / 2; // 28
     constexpr int GFX_OFF_Y = (FULL_H - GFX_H) / 2; // 56
 
     const uint8_t text_ctl = Z80PIO_GET_PB(gdp_video_pio_pins_);
+    /* Port 32h (GDP PIO B) bit 0 is "dot stretch" (Partner user manual,
+       Appendix D).  It widens every lit dot by
+       one dot on all scan lines; the firmware sets it for 80 columns (65h)
+       and clears it for 132 columns (C4h). */
+    const bool text_dot_stretch = (text_ctl & 0x01u) != 0;
     const bool text_cursor_mode = (text_ctl & 0x02u) != 0;
     /* SCB2675 M/C is active high for monochrome operation. */
     const bool text_color_mode = (text_ctl & 0x04u) == 0;
@@ -398,18 +422,8 @@ void partner_gdp::render_to(display &disp)
 
     if ((ef9367_.cr1 & 0x04u) == 0u) {
         const uint8_t *ef_page = ef9367_.fb[ef9367_.read_bank & 1u];
-        const int scroll = ef9367_.scroll_offset;
         for (int y = 0; y < 512; y++) {
-            int phys_src_y = y - scroll;
-            int src_y = 0;
-            if (ef9367_.mode_512_lines) {
-                phys_src_y &= 511;
-                src_y = phys_src_y;
-            } else {
-                if (phys_src_y < 0 || phys_src_y >= 512)
-                    continue;
-                src_y = phys_src_y >> 1;
-            }
+            const int src_y = ef9367_display_row(&ef9367_, y);
             const uint8_t *src = ef_page + (size_t)src_y * (1024u / 8u);
             for (int byte_x = 0; byte_x < 1024 / 8; ++byte_x) {
                 uint8_t bits = src[byte_x];
@@ -430,10 +444,10 @@ void partner_gdp::render_to(display &disp)
     }
 
     // 2) AVDC text plane:
-    // Partner AVDC text is logically 1056x312 (132x26 chars at 8x12).
-    // The monitor shows AVDC scanlines doubled vertically, so the effective
-    // physical text raster becomes 1056x624 without horizontally stretching
-    // the character cells.
+    // Partner AVDC text is 26 rows of 12 scan lines, shown doubled
+    // vertically (624 lines).  Horizontally each mode keeps its own dot
+    // clock: 80 columns span 1080 and 132 columns 1056 of the 1080-pixel
+    // raster, both centered, without stretching the character cells.
     // IR4/IR5 determine the logical rows and columns.  CA7 does not cap the
     // character count: it changes DCLK, so a mismatched mode is physically
     // wider/narrower and is clipped by the raster just like the real board.
@@ -526,9 +540,9 @@ void partner_gdp::render_to(display &disp)
     const int avdc_char_w = std::clamp(text_dots_per_char, 7, 10);
     const int avdc_char_h_logical = AVDC_CELL_H_LOGICAL;
     const int avdc_char_h = avdc_char_h_logical * AVDC_CELL_Y_SCALE;
-    // Use 24 MHz dot periods as the common 1056-pixel raster coordinate.
-    // Thus 132x8 at 24 MHz occupies 1056 pixels, while the ROM's 80x9 at
-    // 18 MHz occupies 960 pixels and is centered rather than stretched.
+    // Use 24 MHz dot periods as the common raster coordinate.  Thus 132x8
+    // at 24 MHz occupies 1056 pixels and the ROM's 80x9 at 16 MHz occupies
+    // 1080 pixels (1.5 pixels per dot); both are centered.
     const double avdc_clock_scale = 24000000.0 / (double)text_dot_clock;
     const int avdc_active_raster_w = std::max(
         1, (int)std::lround((double)(avdc_cols * avdc_char_w) * avdc_clock_scale));
@@ -604,7 +618,7 @@ void partner_gdp::render_to(display &disp)
         const double fx1 = avdc_x_off + (double)(ax + 1) * avdc_clock_scale;
         /* Quantize both ends with the same rule so consecutive DCLK spans
            share one boundary without overlapping.  In the 80-column mode
-           each 18 MHz dot occupies 4/3 of a 24 MHz framebuffer pixel.  Using
+           each 16 MHz dot occupies 3/2 of a 24 MHz framebuffer pixel.  Using
            floor for the left edge and ceil for the right edge made adjacent
            dots write the boundary pixel twice: additive text became falsely
            bright/indexed, while reverse-video cursor pixels were inverted
@@ -664,8 +678,7 @@ void partner_gdp::render_to(display &disp)
         avdc_previous_serial_dot[state_index] =
             base[(size_t)(dot_count - 1)] ? 1u : 0u;
     };
-    const auto draw_avdc_cell = [&](int col, int row, uint16_t off,
-                                    uint16_t scanline_base) {
+    const auto draw_avdc_cell = [&](int col, int row, uint16_t off) {
         const uint8_t row_double_mode =
             (row >= 0 && row < (int)chosen_row_double_modes.size())
                 ? (uint8_t)(chosen_row_double_modes[(size_t)row] & 0x03u)
@@ -731,11 +744,11 @@ void partner_gdp::render_to(display &disp)
             mono_bg = bg_base;
         }
         const bool has_visible_bg = indexed_text_output ? (bg_idx != 0u) : (mono_bg > 0);
-        const bool text_scanline_dot_stretch = !avdc_.gfx_enabled &&
-            (avdc_.attr_vram[scanline_base] & 0x08u) != 0u;
+        /* A blank cell can be skipped only without dot stretch: with it, a
+           dot lit at the end of the previous cell carries into this one. */
         if (!avdc_.gfx_enabled && ch <= 0x20u && !attr_underline &&
             !attr_special && !attr_reverse_mono && !has_visible_bg &&
-            !text_scanline_dot_stretch) {
+            !text_dot_stretch) {
             return;
         }
         for (int ly = 0; ly < avdc_char_h_logical; ly++) {
@@ -766,51 +779,46 @@ void partner_gdp::render_to(display &disp)
                 const int row16 = map_scan_to_user_row16(glyph_scan);
                 const uint16_t user_addr = (uint16_t)((AVDC_UDG_BASE + ((uint16_t)(ch & 0x7Fu) * 16u) + (uint16_t)row16) & 0x3FFFu);
                 const uint8_t src = avdc_.vram[user_addr];
-                bool d[8]{};
-                for (int i = 0; i < 8; i++) {
-                    d[i] = ((src >> i) & 1u) != 0u;
+                /* Hardware-tested Partner UDG behaviour (team Slack,
+                   idp-udg-spec, 2021-10-26):
+                   - a UDG byte is mirrored relative to the character ROM:
+                     RAM bit 0 is the leftmost dot, bit 7 the rightmost;
+                   - in nine-dot mode the ninth column repeats the first
+                     (leftmost) dot, i.e. bit 0;
+                   - every lit dot is stretched one dot to the right, and
+                     this cannot be switched off.
+                   Examples: 00010001 shows as 11001100 with eight dots and
+                   110011001 with nine.  The stretch is applied here, inside
+                   the cell, and replaces the port 32h dot stretch for UDG
+                   cells, so a UDG is stretched exactly once whatever that
+                   bit says.  Whether a UDG stretch carries into the next
+                   cell is unknown; the emulator keeps it inside the cell. */
+                std::array<bool, 10> source_dots{};
+                for (int px = 0; px < 8; px++) {
+                    source_dots[(size_t)px] = ((src >> px) & 1u) != 0u;
                 }
-                // Partner board quirk: D0 and D7 are swapped only for user chars.
-                std::swap(d[0], d[7]);
-                // CMAC D8 is tied to physical D7.  Keep this in pin order:
-                // the RAM-path D0/D7 swap places physical D7 in d[7].
-                row_dots[0] = d[7];
-                row_dots[1] = d[6];
-                row_dots[2] = d[5];
-                row_dots[3] = d[4];
-                row_dots[4] = d[3];
-                row_dots[5] = d[2];
-                row_dots[6] = d[1];
-                row_dots[7] = d[0];
-                row_dots[8] = d[7];
-                row_dots[9] = row_dots[8];
+                source_dots[8] = source_dots[0];
+                source_dots[9] = source_dots[8];
+                row_dots[0] = source_dots[0];
+                for (size_t px = 1; px < row_dots.size(); px++) {
+                    row_dots[px] = source_dots[px] || source_dots[px - 1];
+                }
             } else {
                 const int gry = map_scan_to_glyph_row(glyph_scan);
                 if (gry >= 0 && gry < AVDC_GLYPH_ROWS) {
                     const uint8_t bits = avdc_.glyph_rom[ch][gry];
+                    /* A ROM glyph has eight dots.  In nine- and ten-dot
+                       modes the remaining columns are blank, as on the real
+                       machine; with dot stretch the eighth dot still
+                       extends into the ninth. */
                     for (int px = 0; px < 8; px++) {
                         row_dots[px] = (bits & (uint8_t)(0x80u >> px)) != 0;
                     }
-                    for (int px = 8; px < std::min(avdc_char_w, (int)row_dots.size()); px++) {
-                        row_dots[px] = row_dots[7];
-                    }
                 }
             }
-            /* The Partner connects ATTD3 to the CMAC DOTS pin.  DOTS is
-               sampled once, on the falling edge of BLANK, and therefore
-               applies to the entire following scan line rather than to the
-               individual character whose attribute is being rendered.  At
-               that boundary the AVDC sequencer has selected the first fetch
-               address of the scan line. */
-            const int field_scan = avdc_.interlace_enabled
-                ? (scan >> 1) : scan;
-            const uint16_t dot_control_addr = avdc_.gfx_enabled
-                ? wrap_display_addr(scanline_base,
-                    (uint32_t)field_scan * (uint32_t)avdc_stride)
-                : scanline_base;
-            const bool scanline_dot_stretch =
-                (avdc_.attr_vram[dot_control_addr] & 0x08u) != 0u;
-            apply_dot_stretch(row_dots, scanline_dot_stretch, row, ly);
+            const bool udg_cell = !avdc_.gfx_enabled && attr_special;
+            apply_dot_stretch(row_dots, text_dot_stretch && !udg_cell,
+                              row, ly);
             const bool underline_row = attr_underline &&
                 (avdc_output_line_address(scan) == avdc_underline_scan);
             for (int px = 0; px < draw_char_w; px++) {
@@ -897,9 +905,6 @@ void partner_gdp::render_to(display &disp)
                 const uint8_t bits = avdc_.glyph_rom[ch][gry];
                 for (int px = 0; px < 8; px++) {
                     row_dots[px] = (bits & (uint8_t)(0x80u >> px)) != 0;
-                }
-                for (int px = 8; px < std::min(avdc_char_w, (int)row_dots.size()); px++) {
-                    row_dots[px] = row_dots[7];
                 }
             }
             apply_dot_stretch(row_dots, false, row, ly);
@@ -1156,8 +1161,7 @@ void partner_gdp::render_to(display &disp)
             for (int row = 0; row < avdc_rows; row++) {
                 for (int col = 0; col < avdc_cols; col++) {
                     const uint16_t off = avdc_char_addr(chosen_line_bases, row, col);
-                    draw_avdc_cell(col, row, off,
-                                   chosen_line_bases[(size_t)row]);
+                    draw_avdc_cell(col, row, off);
                 }
             }
         }
@@ -1312,7 +1316,7 @@ void partner_gdp::gdp_command(uint8_t cmd)
         if (terminal_)
             terminal_->reset();
         break;
-    case 0x05: // Partner ROM uses this as X-home / left edge
+    case 0x05: // X=Y=0; the text capture only tracks the column here
         text_col_ = 0;
         break;
     case 0x0D: // X=0
@@ -1405,16 +1409,10 @@ void partner_gdp::io_write(uint16_t port, uint8_t data)
     if (port == EF9367_CMD_PORT)
     {
         io_cnt_.ef_wr++;
-        const uint16_t y_before_command = ef9367_.y;
+        /* Command 05h resets X and Y to 0 (EF9367 datasheet), also on the
+           Partner: the boot ROM's intro text is therefore drawn at Y = 0,
+           the bottom of the screen, as on the real machine. */
         ef_bus_write(&ef9367_, (uint8_t)port, data, ef9367_pins_);
-        /* The Partner WF/G monitor ROM uses command 05h as X-home while
-           retaining the Y=100 baseline that it programs at 01C6h.  Applying
-           the bare EF9367 X+Y reset semantics here discards that baseline and
-           puts the oversized power-on title on the bottom edge.  Keep the
-           chip model's datasheet behaviour for direct users, but reproduce
-           the Partner ROM convention while its overlay is active. */
-        if (data == 0x05u && is_rom_enabled())
-            ef9367_.y = y_before_command;
         if (gdp_trace_enabled()) {
             std::fprintf(stderr,
                 "[gdp-ef] pc=%04x cmd=%02x x=%u y=%u dx=%u dy=%u chsz=%02x cr1=%02x cr2=%02x scroll=%02x\n",

@@ -64,7 +64,9 @@ static bool test_sparse_ef_render_signature()
         signature ^= frame.data()[index];
         signature *= 1099511628211ULL;
     }
-    constexpr uint64_t expected = 13898912939090836371ULL;
+    // The 1080-pixel raster (IDP-37) places the 1024-pixel EF plane at x = 28
+    // instead of 16; the EF pixels themselves are unchanged.
+    constexpr uint64_t expected = 2306719655159572339ULL;
     if (signature != expected) {
         std::printf("test_partner_gdp_memacc: FAIL sparse EF render signature=%llu\n",
                     (unsigned long long)signature);
@@ -75,7 +77,7 @@ static bool test_sparse_ef_render_signature()
 
 static void configure_test_text_raster(partner_gdp_test_shim &emu)
 {
-    // PIO B: mode 0 outputs, monochrome, 8 dots/character at 18 MHz.
+    // PIO B: mode 0 outputs, monochrome, 8 dots/character at 16 MHz.
     emu.write_port(0x33, 0x07);
     emu.write_port(0x33, 0x0F);
     emu.write_port(0x32, 0x44);
@@ -116,44 +118,131 @@ static bool test_user_defined_characters_and_dot_stretch()
     avdc.attr_vram[1] = 0x04u;
     avdc.vram[0x2000u + 0x21u * 16u] = 0x02u;
     avdc.vram[0x2000u + 0x22u * 16u] = 0x02u;
-    const size_t normal_pixels = render_test_frame(emu);
-    if (normal_pixels == 0u) {
+    const size_t udg_pixels = render_test_frame(emu);
+    if (udg_pixels == 0u) {
         std::puts("test_partner_gdp_memacc: FAIL UDG character RAM was not rendered");
         return false;
     }
 
-    // DOTS is ATTD3 sampled at falling BLANK.  Setting bit 3 on the first
-    // fetch therefore stretches every character on that scan line.
-    avdc.attr_vram[0] = 0x0Cu;
-    avdc.attr_vram[1] = 0x04u;
+    // UDGs are always stretched once.  Port 32h bit 0 (dot stretch, user
+    // manual Appendix D) must not stretch them a second time.
+    emu.write_port(0x32, 0x45);
+    if (render_test_frame(emu) != udg_pixels) {
+        std::puts("test_partner_gdp_memacc: FAIL a UDG was stretched twice");
+        return false;
+    }
+    return true;
+}
+
+static bool test_port_32h_dot_stretch()
+{
+    partner_gdp_test_shim emu;
+    emu.reset();
+    configure_test_text_raster(emu);
+    scn2674_t &avdc = emu.mutable_avdc();
+
+    // ROM characters: port 32h bit 0 widens every lit dot by one dot.  The
+    // test raster shows glyph row 0, so give it isolated dots.
+    avdc.glyph_rom[0x21u][0] = 0x24u;
+    avdc.vram[0] = 0x21u;
+    avdc.vram[1] = 0x21u;
+    avdc.attr_vram[0] = 0x00u;
+    avdc.attr_vram[1] = 0x00u;
+    emu.write_port(0x32, 0x44);
+    const size_t normal_pixels = render_test_frame(emu);
+    emu.write_port(0x32, 0x45);
     const size_t stretched_pixels = render_test_frame(emu);
-    if (stretched_pixels <= normal_pixels) {
-        std::puts("test_partner_gdp_memacc: FAIL scan-line dot stretch had no effect");
+    if (normal_pixels == 0u || stretched_pixels <= normal_pixels) {
+        std::puts("test_partner_gdp_memacc: FAIL port 32h bit 0 did not stretch ROM text");
         return false;
     }
 
-    // Bit 3 on a later character is not sampled as a per-character attribute.
-    avdc.attr_vram[0] = 0x04u;
-    avdc.attr_vram[1] = 0x0Cu;
-    const size_t later_attribute_pixels = render_test_frame(emu);
-    if (later_attribute_pixels != normal_pixels) {
-        std::puts("test_partner_gdp_memacc: FAIL dot stretch was applied per character");
+    // Attribute bit 3 is "protect" and does not change the display, with
+    // the stretch off or on.
+    avdc.attr_vram[0] = 0x08u;
+    avdc.attr_vram[1] = 0x08u;
+    emu.write_port(0x32, 0x44);
+    if (render_test_frame(emu) != normal_pixels) {
+        std::puts("test_partner_gdp_memacc: FAIL attribute bit 3 changed unstretched text");
+        return false;
+    }
+    emu.write_port(0x32, 0x45);
+    if (render_test_frame(emu) != stretched_pixels) {
+        std::puts("test_partner_gdp_memacc: FAIL attribute bit 3 changed stretched text");
         return false;
     }
 
-    // The CMAC serial shift register does not restart at each character. A
-    // source run ending at the ninth dot must be extended into the first DCLK
-    // of the next (blank) cell.
-    emu.write_port(0x32, 0x65); // 80 columns: 9 dots/character at 18 MHz
-    avdc.vram[0x2000u + 0x21u * 16u] = 0x01u;
-    avdc.vram[0x2000u + 0x22u * 16u] = 0x00u;
-    avdc.attr_vram[0] = 0x0Cu;
-    avdc.attr_vram[1] = 0x04u;
-    auto boundary_frame = std::make_unique<display>();
-    emu.render_to(*boundary_frame);
-    if (boundary_frame->data()[display::FB_W / 2] == 0u) {
+    // The CMAC shift register does not restart at each character: a dot lit
+    // in the last column carries into the first dot of the next (blank)
+    // cell.  With eight dots per character ROM bit 0 is the last column.
+    avdc.vram[0] = 0x21u;
+    avdc.vram[1] = 0x20u;
+    avdc.attr_vram[0] = 0x00u;
+    avdc.attr_vram[1] = 0x00u;
+    avdc.glyph_rom[0x21u][0] = 0x01u;
+    emu.write_port(0x32, 0x44); // 8 dots/character, stretch off
+    const size_t no_carry_pixels = render_test_frame(emu);
+    emu.write_port(0x32, 0x45); // 8 dots/character, stretch on
+    const size_t carry_pixels = render_test_frame(emu);
+    if (carry_pixels <= no_carry_pixels) {
         std::puts("test_partner_gdp_memacc: FAIL dot stretch stopped at a character boundary");
         return false;
+    }
+    return true;
+}
+
+/* 80 columns x 9 dots at 16 MHz span exactly the 1080-pixel raster, so the
+   first and last columns are drawn completely; 132 x 8 dots at 24 MHz span
+   1056 pixels and are centered (x = 12 to 1067).  A ROM glyph lights eight
+   dots and leaves the ninth column blank, so in 80 columns the last lit
+   pixel is x = 1078 (the eighth dot ends at 1078.5). */
+static bool test_text_columns_fit_the_raster()
+{
+    struct mode {
+        uint8_t pio_b;
+        int columns;
+        int first_x;
+        int last_x;
+    };
+    static const mode modes[] = {
+        {0x64u, 80, 0, display::FB_W - 2},
+        {0xC4u, 132, 12, display::FB_W - 13},
+    };
+    for (const mode &m : modes) {
+        partner_gdp_test_shim emu;
+        emu.reset();
+        configure_test_text_raster(emu);
+        emu.write_port(0x32, m.pio_b);
+        scn2674_t &avdc = emu.mutable_avdc();
+        avdc.chars_per_row = (uint16_t)m.columns;
+        for (int col = 0; col < m.columns; ++col) {
+            avdc.vram[col] = 0x20u;
+            avdc.attr_vram[col] = 0u;
+        }
+        // A full row of eight dots in the first and the last column.
+        avdc.glyph_rom[0x21u][0] = 0xFFu;
+        avdc.vram[0] = 0x21u;
+        avdc.vram[m.columns - 1] = 0x21u;
+        auto frame = std::make_unique<display>();
+        emu.render_to(*frame);
+        int first = -1;
+        int last = -1;
+        int lit = 0;
+        for (int x = 0; x < display::FB_W; ++x) {
+            if (frame->data()[x] != 0u) {
+                if (first < 0)
+                    first = x;
+                last = x;
+                lit++;
+            }
+        }
+        const int cell_pixels = m.columns == 80 ? 24 : 16; // 2 x 8 dots
+        if (first != m.first_x || last != m.last_x || lit < cell_pixels) {
+            std::printf("test_partner_gdp_memacc: FAIL %d-column text spans "
+                        "x=%d..%d (%d lit), expected %d..%d\n",
+                        m.columns, first, last, lit, m.first_x, m.last_x);
+            return false;
+        }
     }
     return true;
 }
@@ -163,12 +252,13 @@ static bool test_80_column_dot_rasterization()
     partner_gdp_test_shim emu;
     emu.reset();
     configure_test_text_raster(emu);
-    // Partner 80-column mode: monochrome, 9 dots/character at 18 MHz.
-    emu.write_port(0x32, 0x65);
+    // Partner 80-column mode: monochrome, 9 dots/character at 16 MHz, with
+    // the port 32h dot stretch (bit 0) off so isolated dots stay one dot.
+    emu.write_port(0x32, 0x64);
     scn2674_t &avdc = emu.mutable_avdc();
 
     // Two adjacent dots in a user-defined glyph must retain the standard
-    // monochrome level. Overlapping 4/3-pixel spans used to add one boundary
+    // monochrome level. Overlapping 3/2-pixel spans used to add one boundary
     // twice, producing values in the indexed-colour range (visible as white
     // stripes amongst green text).
     avdc.vram[0] = 0x21u;
@@ -184,14 +274,15 @@ static bool test_80_column_dot_rasterization()
         }
     }
 
-    // 720 CMAC dots occupy 960 pixels in 80-column mode. Fractional coverage
-    // must give every isolated source dot the same 4/3-pixel energy instead
+    // 720 CMAC dots occupy 1080 pixels in 80-column mode. Fractional coverage
+    // must give every isolated source dot the same 3/2-pixel energy instead
     // of alternating between one and two full pixels with horizontal phase.
-    // UDG source bits 6..1 map independently to output dots 1..6.
+    // UDG dots are always stretched to two dots, so use ROM character bits
+    // 6..1 (output dots 1..6) as isolated dots.
+    avdc.attr_vram[0] = 0u;
     int reference_energy = -1;
     for (int source_bit = 6; source_bit >= 1; --source_bit) {
-        avdc.vram[0x2000u + 0x21u * 16u] =
-            (uint8_t)(1u << source_bit);
+        avdc.glyph_rom[0x21u][0] = (uint8_t)(1u << source_bit);
         auto isolated_frame = std::make_unique<display>();
         emu.render_to(*isolated_frame);
         int energy = 0;
@@ -210,86 +301,87 @@ static bool test_80_column_dot_rasterization()
             return false;
         }
     }
+    avdc.attr_vram[0] = 0x04u;
 
-    // GDP sheet 10/14 wires CMAC D8 directly to D7. The UDG path also has the
-    // real board's erroneous D0/D7 swap, so source bit 0 drives physical D7
-    // and D8 at opposite visual endpoints. Preserve this construction error;
-    // it is one reason UDGs were not used on actual Partners.
+    // idp-udg-spec (team Slack): UDG data 1 shows as 110000001 in nine-dot
+    // mode -- bit 0 stretched over dots 0-1 and repeated in the ninth
+    // column. That is three dots' energy at the 80-column dot clock.
     avdc.vram[0x2000u + 0x21u * 16u] = 0x01u;
-    auto repeated_ninth_frame = std::make_unique<display>();
-    emu.render_to(*repeated_ninth_frame);
-    int repeated_energy = 0;
+    auto nine_dot_frame = std::make_unique<display>();
+    emu.render_to(*nine_dot_frame);
+    int nine_dot_energy = 0;
     for (int x = 0; x < display::FB_W; ++x)
-        repeated_energy += repeated_ninth_frame->data()[x];
-    if (repeated_energy != reference_energy * 2) {
-        std::printf("test_partner_gdp_memacc: FAIL ninth dot did not repeat D7 "
+        nine_dot_energy += nine_dot_frame->data()[x];
+    if (nine_dot_energy != reference_energy * 3) {
+        std::printf("test_partner_gdp_memacc: FAIL 80-column UDG data 1 "
                     "(energy=%d expected=%d)\n",
-                    repeated_energy, reference_energy * 2);
-        return false;
-    }
-    int udg_first = display::FB_W;
-    int udg_last = -1;
-    int udg_lit = 0;
-    for (int x = 0; x < display::FB_W; ++x) {
-        if (repeated_ninth_frame->data()[x] != 0u) {
-            udg_first = std::min(udg_first, x);
-            udg_last = x;
-            udg_lit++;
-        }
-    }
-    if (udg_lit != 4 || udg_last - udg_first < 8) {
-        std::printf("test_partner_gdp_memacc: FAIL UDG construction-error "
-                    "endpoints were normalized (lit=%d span=%d)\n",
-                    udg_lit, udg_last >= udg_first ? udg_last - udg_first + 1 : 0);
+                    nine_dot_energy, reference_energy * 3);
         return false;
     }
 
-    // 132-column operation uses eight dots. D8 is not shifted, so this repeat
-    // defect cannot appear even though the UDG path remains physically wired
-    // the same way.
+    // 132-column operation uses eight dots, so the ninth-column repeat of
+    // bit 0 is not shown; only the stretched dots 0-1 remain.
     emu.write_port(0x32, 0xC4); // 132 columns: 8 dots/character at 24 MHz
     auto udg_132_frame = std::make_unique<display>();
     emu.render_to(*udg_132_frame);
     int udg_132_lit = 0;
     for (int x = 0; x < display::FB_W; ++x)
         udg_132_lit += udg_132_frame->data()[x] != 0u;
-    if (udg_132_lit != 1) {
-        std::printf("test_partner_gdp_memacc: FAIL UDG ninth-dot defect leaked "
+    if (udg_132_lit != 2) {
+        std::printf("test_partner_gdp_memacc: FAIL UDG ninth dot leaked "
                     "into 132-column mode (lit=%d)\n", udg_132_lit);
         return false;
     }
 
-    // The fixed character-ROM path has no D0/D7 swap. Its bit 0 is displayed
-    // in column 8, and the physical D7/D8 tie makes columns 8 and 9 adjacent.
-    emu.write_port(0x32, 0x65);
+    // The fixed character-ROM path is not mirrored. Its bit 0 is displayed
+    // in column 8; the ninth column is blank, as on the real machine. With
+    // the stretch off that is one dot.
+    emu.write_port(0x32, 0x64);
     avdc.attr_vram[0] = 0u;
     avdc.glyph_rom[0x21u][0] = 0x01u;
-    auto rom_ninth_frame = std::make_unique<display>();
-    emu.render_to(*rom_ninth_frame);
-    int rom_energy = 0;
-    int rom_first = display::FB_W;
-    int rom_last = -1;
-    int rom_lit = 0;
-    for (int x = 0; x < display::FB_W; ++x) {
-        const int value = rom_ninth_frame->data()[x];
-        rom_energy += value;
-        if (value != 0) {
-            rom_first = std::min(rom_first, x);
-            rom_last = x;
-            rom_lit++;
+    const auto rom_row_energy = [&](int &lit, int &span) {
+        auto rom_frame = std::make_unique<display>();
+        emu.render_to(*rom_frame);
+        int energy = 0;
+        int first = display::FB_W;
+        int last = -1;
+        lit = 0;
+        for (int x = 0; x < display::FB_W; ++x) {
+            const int value = rom_frame->data()[x];
+            energy += value;
+            if (value != 0) {
+                first = std::min(first, x);
+                last = x;
+                lit++;
+            }
         }
-    }
-    if (rom_energy != reference_energy * 2 ||
-        rom_lit != rom_last - rom_first + 1) {
-        std::printf("test_partner_gdp_memacc: FAIL fixed-ROM column 9 did not "
-                    "repeat adjacent column 8 (energy=%d lit=%d span=%d)\n",
-                    rom_energy, rom_lit,
-                    rom_last >= rom_first ? rom_last - rom_first + 1 : 0);
+        span = last >= first ? last - first + 1 : 0;
+        return energy;
+    };
+    int rom_lit = 0;
+    int rom_span = 0;
+    int rom_energy = rom_row_energy(rom_lit, rom_span);
+    if (rom_energy != reference_energy) {
+        std::printf("test_partner_gdp_memacc: FAIL fixed-ROM ninth column is "
+                    "not blank (energy=%d expected=%d)\n",
+                    rom_energy, reference_energy);
         return false;
     }
+    // With the stretch on, column 8 extends into column 9 only: two
+    // contiguous dots and nothing in the next cell.
+    emu.write_port(0x32, 0x65);
+    rom_energy = rom_row_energy(rom_lit, rom_span);
+    if (rom_energy != reference_energy * 2 || rom_lit != rom_span) {
+        std::printf("test_partner_gdp_memacc: FAIL stretched fixed-ROM column 8 "
+                    "(energy=%d expected=%d lit=%d span=%d)\n",
+                    rom_energy, reference_energy * 2, rom_lit, rom_span);
+        return false;
+    }
+    emu.write_port(0x32, 0x64);
 
     // A reverse-video cursor covers all nine DCLKs. Each maps to a disjoint
-    // span, giving one contiguous 12-pixel block at the 18-to-24 MHz ratio.
+    // span, giving one contiguous block of 13.5 pixels (13 or 14 whole
+    // pixels, by phase) at the 16-to-24 MHz ratio.
     avdc.vram[0] = 0x20u;
     avdc.attr_vram[0] = 0u;
     avdc.cursor_addr = 0u;
@@ -310,7 +402,7 @@ static bool test_80_column_dot_rasterization()
             lit++;
         }
     }
-    if (lit != 12 || last - first + 1 != 12) {
+    if (lit != last - first + 1 || lit < 13 || lit > 14) {
         std::printf("test_partner_gdp_memacc: FAIL 80-column cursor has gaps (lit=%d span=%d)\n",
                     lit, last >= first ? last - first + 1 : 0);
         return false;
@@ -363,6 +455,144 @@ static bool read_gdp_pixel_like_cgraf(partner_gdp_test_shim &emu,
     if (!gdp_wait_ready_like_cgraf(emu))
         return false;
     board_value = emu.read_port(0x36);
+    return true;
+}
+
+/* Render UDG 21h (cell 0) and 22h (cell 1) with the given first-line bytes
+   at the 24 MHz dot clock, where one dot is one framebuffer pixel, with
+   `pio_b` selecting the character width (C4h = 8 dots, E4h = 9 dots).
+   Return the lit dot columns relative to the left edge of cell 0 as a bit
+   mask (bit n = dot n). Cell 0 starts at the first pixel lit by data 01h,
+   whose bit 0 lights the leftmost dot. */
+static uint32_t render_udg_dots_24mhz(uint8_t pio_b, uint8_t cell0,
+                                      uint8_t cell1)
+{
+    partner_gdp_test_shim emu;
+    emu.reset();
+    configure_test_text_raster(emu);
+    emu.write_port(0x32, pio_b);
+    scn2674_t &avdc = emu.mutable_avdc();
+    avdc.vram[0] = 0x21u;
+    avdc.vram[1] = 0x22u;
+    avdc.attr_vram[0] = 0x04u;
+    avdc.attr_vram[1] = 0x04u;
+
+    auto first_lit = [&]() {
+        auto frame = std::make_unique<display>();
+        emu.render_to(*frame);
+        for (int x = 0; x < display::FB_W; ++x)
+            if (frame->data()[x] != 0u)
+                return x;
+        return -1;
+    };
+    avdc.vram[0x2000u + 0x21u * 16u] = 0x01u;
+    avdc.vram[0x2000u + 0x22u * 16u] = 0x00u;
+    const int origin = first_lit();
+    if (origin < 0)
+        return 0xFFFFFFFFu;
+
+    avdc.vram[0x2000u + 0x21u * 16u] = cell0;
+    avdc.vram[0x2000u + 0x22u * 16u] = cell1;
+    auto frame = std::make_unique<display>();
+    emu.render_to(*frame);
+    uint32_t mask = 0u;
+    for (int x = 0; x < display::FB_W; ++x) {
+        if (frame->data()[x] == 0u)
+            continue;
+        const int dot = x - origin;
+        if (dot < 0 || dot >= 20)
+            return 0xFFFFFFFFu; // lit outside the two cells
+        mask |= 1u << dot;
+    }
+    return mask;
+}
+
+/* Dot mask from a row written left to right as on screen, e.g. "110011001"
+   for dots 0, 1, 4, 5 and 8. */
+static uint32_t screen_dots(const char *row)
+{
+    uint32_t mask = 0u;
+    for (int i = 0; row[i] != '\0'; ++i)
+        if (row[i] == '1')
+            mask |= 1u << i;
+    return mask;
+}
+
+static bool test_udg_rows_match_slack_spec()
+{
+    /* Hardware-tested UDG rows from the team Slack (idp-udg-spec,
+       2021-10-26, and the bit tests of 2021-10-19). Bit 0 is the leftmost
+       dot, every lit dot is stretched one dot to the right, and nine-dot
+       mode repeats the first dot (bit 0) in the ninth column. */
+    struct spec_row {
+        uint8_t pio_b;
+        uint8_t data;
+        const char *screen;
+    };
+    static const spec_row rows[] = {
+        {0xC4u, 0x11u, "11001100"},  // eight dots: 00010001
+        {0xE4u, 0x11u, "110011001"}, // nine dots:  00010001
+        {0xE4u, 0x01u, "110000001"},
+        {0xE4u, 0x02u, "011000000"},
+        {0xE4u, 0x03u, "111000001"},
+        {0xE4u, 0x04u, "001100000"},
+        {0xE4u, 0x05u, "111100001"},
+        // A one-dot gap needs two bits three apart.
+        {0xC4u, 0x09u, "11011000"},
+    };
+    // UDGs look the same whether port 32h bit 0 (dot stretch) is set or not.
+    for (uint8_t stretch = 0u; stretch <= 1u; ++stretch)
+    for (const spec_row &row : rows) {
+        const uint32_t dots = render_udg_dots_24mhz(
+            (uint8_t)(row.pio_b | stretch), row.data, 0u);
+        const uint32_t expected = screen_dots(row.screen);
+        if (dots != expected) {
+            std::printf("test_partner_gdp_memacc: FAIL UDG data %02X with "
+                        "%s dots rendered %04X, expected %s (%04X)\n",
+                        row.data, row.pio_b == 0xE4u ? "nine" : "eight",
+                        (unsigned)dots, row.screen, (unsigned)expected);
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool test_udg_frogger_art_is_continuous()
+{
+    /* Partner-tested idp-games Frogger (src/frogger/frogger.c) draws on
+       bits 0, 2, 4 and 6: art pixel k of a cell is bit 2k, and the UDG
+       stretch makes it two dots wide. The first truck (glyphs 0 and 1) in
+       gfx/frogger-2.png has these rows, with X = lit art pixel:
+
+         glyph 0 row 1 = 50h  ..XX | glyph 1 row 1 = 55h  XXXX
+         glyph 0 row 2 = 10h  ..X. | glyph 1 row 2 = 11h  X.X.
+         glyph 0 row 5 = 54h  .XXX | glyph 1 row 5 = 55h  XXXX
+
+       In 132-column mode (eight dots) each art pixel covers two dots, with
+       no gaps inside a run. */
+    struct frogger_row {
+        uint8_t cell0;
+        uint8_t cell1;
+        const char *screen;
+    };
+    static const frogger_row rows[] = {
+        {0x50u, 0x55u, "0000111111111111"},
+        {0x10u, 0x11u, "0000110011001100"},
+        {0x54u, 0x55u, "0011111111111111"},
+    };
+    for (uint8_t stretch = 0u; stretch <= 1u; ++stretch)
+    for (const frogger_row &row : rows) {
+        const uint32_t dots =
+            render_udg_dots_24mhz((uint8_t)(0xC4u | stretch), row.cell0,
+                                  row.cell1);
+        const uint32_t expected = screen_dots(row.screen);
+        if (dots != expected) {
+            std::printf("test_partner_gdp_memacc: FAIL Frogger UDG row "
+                        "%02X %02X rendered %04X, expected %s\n",
+                        row.cell0, row.cell1, (unsigned)dots, row.screen);
+            return false;
+        }
+    }
     return true;
 }
 
@@ -594,7 +824,7 @@ static bool test_ultimate_avdc_access_and_ready(bool columns132)
     const scn2674_t &avdc = emu.get_avdc();
     const uint16_t expected_line = columns132 ? 190u : 112u;
     const uint8_t expected_width = columns132 ? 8u : 9u;
-    const uint32_t expected_dot_clock = columns132 ? 24000000u : 18000000u;
+    const uint32_t expected_dot_clock = columns132 ? 24000000u : 16000000u;
     if (avdc.scanlines_per_field_row != 11u || avdc.rows_per_screen != 26u ||
         avdc.chars_per_row != (columns132 ? 132u : 80u) ||
         avdc.dots_per_character != expected_width ||
@@ -603,6 +833,35 @@ static bool test_ultimate_avdc_access_and_ready(bool columns132)
         std::printf("test_partner_gdp_memacc: FAIL ultimate %u-column decode\n",
                     columns132 ? 132u : 80u);
         return false;
+    }
+
+    /* The firmware's timing gives a 63 us line and a 50 Hz-class frame in
+       both modes (user manual, Appendices A and D): about 309 lines of 252
+       (80 columns, 16 MHz) or 253.3 (132 columns, 24 MHz) master ticks, so
+       one field is about 78,000 ticks (51 Hz). */
+    {
+        uint64_t field_start = 0u;
+        uint64_t field_ticks = 0u;
+        uint32_t last_field = emu.get_avdc().field_count;
+        int edges = 0;
+        for (uint64_t i = 0; i < 400000u && edges < 2; ++i) {
+            emu.tick();
+            if (emu.get_avdc().field_count != last_field) {
+                last_field = emu.get_avdc().field_count;
+                if (edges == 0)
+                    field_start = emu.get_tick_count();
+                else
+                    field_ticks = emu.get_tick_count() - field_start;
+                edges++;
+            }
+        }
+        if (field_ticks < 76000u || field_ticks > 80000u) {
+            std::printf("test_partner_gdp_memacc: FAIL ultimate %u-column field "
+                        "took %llu ticks, expected about 78,000 (51 Hz)\n",
+                        columns132 ? 132u : 80u,
+                        (unsigned long long)field_ticks);
+            return false;
+        }
     }
 
     /* avdc_wait_access() waits for RESTRICT high then low, returning at line
@@ -618,8 +877,8 @@ static bool test_ultimate_avdc_access_and_ready(bool columns132)
         emu.tick();
         safe_master_ticks++;
     }
-    const size_t safe_min = columns132 ? 2533u : 2240u;
-    const size_t safe_max = columns132 ? 2534u : 2240u;
+    const size_t safe_min = columns132 ? 2533u : 2520u;
+    const size_t safe_max = columns132 ? 2534u : 2520u;
     if (safe_master_ticks < safe_min || safe_master_ticks > safe_max) {
         std::printf("test_partner_gdp_memacc: FAIL ultimate %u-column safe ticks=%zu\n",
                     columns132 ? 132u : 80u, safe_master_ticks);
@@ -631,8 +890,8 @@ static bool test_ultimate_avdc_access_and_ready(bool columns132)
         emu.tick();
         restricted_master_ticks++;
     }
-    const size_t restrict_min = columns132 ? 253u : 224u;
-    const size_t restrict_max = columns132 ? 254u : 224u;
+    const size_t restrict_min = columns132 ? 253u : 252u;
+    const size_t restrict_max = columns132 ? 254u : 252u;
     if (restricted_master_ticks < restrict_min ||
         restricted_master_ticks > restrict_max) {
         std::printf("test_partner_gdp_memacc: FAIL ultimate %u-column restricted ticks=%zu\n",
@@ -677,7 +936,15 @@ int main()
         return 1;
     if (!test_user_defined_characters_and_dot_stretch())
         return 1;
+    if (!test_port_32h_dot_stretch())
+        return 1;
+    if (!test_text_columns_fit_the_raster())
+        return 1;
     if (!test_80_column_dot_rasterization())
+        return 1;
+    if (!test_udg_rows_match_slack_spec())
+        return 1;
+    if (!test_udg_frogger_art_is_continuous())
         return 1;
     if (!test_user_defined_character_port_protocol())
         return 1;
@@ -729,7 +996,7 @@ int main()
     }
 
     // PIO-B CA5:CA6 program the SCB2675 character divider and CA7 selects
-    // the GDP board's 18/24 MHz DCLK path.  Verify these are actual AVDC
+    // the GDP board's 16/24 MHz DCLK path.  Verify these are actual AVDC
     // character clocks, not render-only mode flags.
     emu.reset();
     emu.write_port(0x33, 0x07);
@@ -740,12 +1007,12 @@ int main()
     }; // 16 CCLK per line
     for (uint8_t value : timing_ir)
         emu.write_port(0x38, value);
-    emu.write_port(0x32, 0x40); // CA6: C1:C0=10 -> 8 dots, 18 MHz
+    emu.write_port(0x32, 0x40); // CA6: C1:C0=10 -> 8 dots, 16 MHz
     emu.write_port(0x39, 0x00); // restart AVDC raster phase
     for (int i = 0; i < 4; ++i)
         emu.tick();
-    if (emu.get_avdc().raster_char != 2u) { // 18/8 MHz for 1 us = 2.25 CCLK
-        std::printf("test_partner_gdp_memacc: FAIL 18MHz AVDC phase=%u\n",
+    if (emu.get_avdc().raster_char != 2u) { // 16/8 MHz for 1 us = 2 CCLK
+        std::printf("test_partner_gdp_memacc: FAIL 16MHz AVDC phase=%u\n",
                     (unsigned)emu.get_avdc().raster_char);
         return 1;
     }

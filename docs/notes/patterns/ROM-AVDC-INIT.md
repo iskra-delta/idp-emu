@@ -39,8 +39,9 @@ IR table values (address `0x02AC`):
 | 8   | 0x00  | display-buffer first-address low byte |
 | 9   | 0x30  | first address = 0, last address = 0x0FFF |
 
-With the 18 MHz/9-dot CMAC setting normally used for this 80-column stage,
-CCLK is 2 MHz. These registers produce 112 CCLK/line and 311 lines/field:
+With the 16 MHz/9-dot CMAC setting used for this 80-column stage (user
+manual, Appendix D), CCLK is 1.78 MHz. These registers produce 112 CCLK/line
+(63 us) and 311 lines/field (19.6 ms, 51 Hz):
 
 ```text
 Htotal = 2 * (48 + 2*4) = 112 CCLK

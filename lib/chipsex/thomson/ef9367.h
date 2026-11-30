@@ -114,7 +114,7 @@ typedef struct {
     bool mw_active;
     int16_t scroll_offset;
     uint8_t scroll_latch;
-    uint8_t glyph_rom[96][7];
+    uint8_t glyph_rom[96][8]; /* 8 rows of 5 dots per character, top row first */
     bool glyph_rom_loaded;
     bool mode_512_lines; /* true=1024x512, false=1024x256 (each line doubled) */
     uint8_t read_bank;   /* 0/1: bank selected for scanout (RBNK) */
@@ -136,6 +136,9 @@ void ef9367_command(ef9367_t *gdp, uint8_t cmd);
 bool ef9367_load_charset_rom(ef9367_t *gdp, const uint8_t *rom, uint32_t size);
 void ef9367_clear_framebuffers(ef9367_t *gdp);
 bool ef9367_read_current_pixel(const ef9367_t *gdp);
+/* Framebuffer row shown on display row 0..511 (top to bottom) for the
+   current format and board scroll offset. 1024x256 rows are shown twice. */
+int ef9367_display_row(const ef9367_t *gdp, int screen_row);
 
 #ifdef __cplusplus
 }
@@ -190,6 +193,21 @@ static inline bool _ef9367_pixel_address(const ef9367_t *gdp,
     const int fb_y = (base_fb_y - gdp->scroll_offset) & (fb_mod - 1);
     *pixel_address = (uint32_t)fb_y * 1024u + (uint32_t)x;
     return true;
+}
+
+/*
+    The Partner scroll adder offsets the DAD addresses for both drawing and
+    display, so the display mapping must undo exactly the offset that
+    _ef9367_pixel_address() applies: logical line y, drawn at framebuffer row
+    (top - y - s) mod lines, always appears on display line top - y. In
+    1024x256 each framebuffer row fills two display rows, and the offset and
+    wraparound are in framebuffer rows, not display rows.
+*/
+int ef9367_display_row(const ef9367_t *gdp, int screen_row) {
+    const int scroll = gdp->scroll_offset;
+    if (gdp->mode_512_lines)
+        return (screen_row - scroll) & 511;
+    return ((screen_row >> 1) - scroll) & 255;
 }
 
 static inline void _ef9367_set_px(ef9367_t *gdp, int x, int y, bool on) {
@@ -292,6 +310,14 @@ static inline void _ef9367_draw_block(ef9367_t *gdp, int cols, int rows) {
     }
 }
 
+/*
+    The character cell is 5 dots wide and 8 rows high. The origin (X, Y when
+    the command is written) is its bottom-left dot. The ROM holds 8 rows per
+    character, top row first: ROM row k (0..7) is drawn on cell row 7 - k, so
+    the top ROM row is the top of the cell and the last ROM row, which holds
+    the descenders of , ; g j p q y and is empty for most characters, lies on
+    the origin row (datasheet page 6-68, figure for code 41h).
+*/
 static inline void _ef9367_draw_glyph(ef9367_t *gdp, uint8_t ch) {
     if (ch < 0x20 || ch > 0x7F) {
         return;
@@ -304,12 +330,8 @@ static inline void _ef9367_draw_glyph(ef9367_t *gdp, uint8_t ch) {
     const int base_y = (int)gdp->y;
     for (int x_char = 0; x_char < 5; x_char++) {
         for (int y_char = 7; y_char >= 0; y_char--) {
-            bool set = false;
-            if (y_char < 7) {
-                const uint8_t bits = gdp->glyph_rom[gi][6 - y_char];
-                set = (bits & (0x10 >> x_char)) != 0;
-            }
-            if (!set) {
+            const uint8_t bits = gdp->glyph_rom[gi][7 - y_char];
+            if ((bits & (0x10 >> x_char)) == 0) {
                 continue;
             }
             for (int q = 0; q < q_factor; q++) {
@@ -337,8 +359,10 @@ static inline int _ef9367_iabs(int v) {
     return (v < 0) ? -v : v;
 }
 
-static inline bool _ef9367_vector_pattern_on(uint8_t cr2, int step) {
-    const unsigned phase = (unsigned)step & 0x0Fu;
+/* `remaining` is the number of steps left to the vector's end point, so
+   pattern position 0 falls on the end point (see _ef9367_draw_line_to). */
+static inline bool _ef9367_vector_pattern_on(uint8_t cr2, int remaining) {
+    const unsigned phase = (unsigned)remaining & 0x0Fu;
     switch (cr2 & 0x03u) {
         case 0x01: /* dotted: 2 dots on, 2 dots off */
             return (phase & 0x03u) < 2u;
@@ -351,6 +375,16 @@ static inline bool _ef9367_vector_pattern_on(uint8_t cr2, int step) {
     }
 }
 
+/*
+    Line patterns are anchored to the vector's end point: the dot at step i
+    of an N-step vector uses pattern position N - i, so the end point is
+    always plotted and the start point depends on the length. This models
+    the EF9367 taking the pattern from its length counter as it counts down.
+    It matches a reference program that draws the same dotted line on the
+    real Partner right to left (from X+dX back to X) that the old emulator
+    drew left to right, but it has not been confirmed on hardware.
+    The pattern restarts with every vector.
+*/
 static inline void _ef9367_draw_line_to(ef9367_t *gdp, int dst_x, int dst_y) {
     int x = (int)gdp->x;
     int y = (int)gdp->y;
@@ -358,10 +392,13 @@ static inline void _ef9367_draw_line_to(ef9367_t *gdp, int dst_x, int dst_y) {
     const int sx = x < dst_x ? 1 : -1;
     const int dy = -_ef9367_iabs(dst_y - y);
     const int sy = y < dst_y ? 1 : -1;
+    /* This Bresenham loop advances one dot per step, moving diagonally
+       where needed, so the vector has max(|dX|, |dY|) steps. */
+    const int steps = (dx > -dy) ? dx : -dy;
     int error = dx + dy;
     int step = 0;
     for (;;) {
-        if (_ef9367_vector_pattern_on(gdp->cr2, step))
+        if (_ef9367_vector_pattern_on(gdp->cr2, steps - step))
             _ef9367_plot(gdp, x, y);
         if (x == dst_x && y == dst_y)
             break;
@@ -929,7 +966,8 @@ bool ef9367_load_charset_rom(ef9367_t *gdp, const uint8_t *rom, uint32_t size) {
         for (int b = 0; b < 5; b++) {
             bits = (bits << 8) | src[b];
         }
-        for (int r = 0; r < 7; r++) {
+        /* 40 bits = 8 rows of 5 dots, top row in the most significant bits. */
+        for (int r = 0; r < 8; r++) {
             const int shift = 35 - r * 5;
             gdp->glyph_rom[ch][r] = (uint8_t)((bits >> shift) & 0x1F);
         }

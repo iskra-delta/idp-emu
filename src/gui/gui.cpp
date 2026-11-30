@@ -989,6 +989,8 @@ void gui::machine_configuration_restarted(const machine_configuration &configura
     if (screen_recorder_.is_recording())
         stop_screen_recording();
     key_buf_.clear();
+    keyboard_autorepeat_.clear();
+    drop_repeat_text_input_ = false;
     covox_audio_timeline_active_ = false;
     if (audio_device_ != 0)
         SDL_ClearQueuedAudio(audio_device_);
@@ -1561,7 +1563,9 @@ bool gui::process_events(partner &emu, bool &paused, dbg_action &action)
     auto *gdp_keyboard = dynamic_cast<partner_gdp *>(&emu);
     const bool gdp_keyboard_model = gdp_keyboard != nullptr;
     const bool has_serial_mouse = emu.has_serial_mouse_attached();
-    bool mouse_driver_ready = false;
+    // A guest driver is using the mouse once it raises DTR and RTS or polls
+    // the mouse (VIGRED drives a Logitech mouse by polling alone).
+    const bool mouse_driver_ready = emu.serial_mouse_input_ready();
     uint64_t mouse_session_generation = 0;
     const std::array<partner::sio_port_id, 3> external_sio_ports = {
         partner::sio_port_id::sio1_b,
@@ -1576,8 +1580,6 @@ bool gui::process_events(partner &emu, bool &paused, dbg_action &action)
             kind != partner::sio_device_kind::mouse_logitech)
             continue;
         const auto status = emu.get_sio_port_status(port);
-        mouse_driver_ready = mouse_driver_ready ||
-            (status.dtr && status.rts);
         mouse_session_generation ^= status.session_generation +
             (uint64_t)static_cast<uint8_t>(port) *
                 0x9E3779B97F4A7C15ull;
@@ -1586,7 +1588,7 @@ bool gui::process_events(partner &emu, bool &paused, dbg_action &action)
     const int raster_height = std::max(1, display_.content_height());
     // The GDP monitor includes the text overscan surrounding its centered
     // 1024x512 EF9367 graphics plane. Alto calibrates its serial mouse to
-    // that graphics plane, not to the complete 1056x624 monitor raster.
+    // that graphics plane, not to the complete 1080x624 monitor raster.
     const int mouse_width = gdp_keyboard_model
         ? std::min(1024, raster_width) : raster_width;
     const int mouse_height = gdp_keyboard_model
@@ -1714,6 +1716,8 @@ bool gui::process_events(partner &emu, bool &paused, dbg_action &action)
              event.window.event == SDL_WINDOWEVENT_LEAVE))
         {
             key_repeat_limiter_.clear();
+            keyboard_autorepeat_.clear();
+            drop_repeat_text_input_ = false;
             release_mouse_mode();
         }
 
@@ -1825,7 +1829,60 @@ bool gui::process_events(partner &emu, bool &paused, dbg_action &action)
         if (event.type == SDL_KEYUP)
         {
             key_repeat_limiter_.release(event.key.keysym.sym);
+            keyboard_autorepeat_.release(event.key.keysym.sym);
         }
+
+        /*
+            GDP keyboard auto repeat.  The Partner keyboard repeats a held key
+            by itself (user manual 10.3.4): after 0.5 s, 20 times a second,
+            except RETURN, ESC and SET UP.  Host repeats are ignored, including
+            the text-input event a host repeat produces.  A new key press
+            starts the held key; the guard below records the bytes that this
+            event adds to key_buf_ (from the key map or from text input) as
+            the bytes the held key repeats.
+        */
+        if (gdp_keyboard_model && event.type == SDL_KEYDOWN) {
+            const SDL_Keycode sym = event.key.keysym.sym;
+            if (event.key.repeat != 0) {
+                drop_repeat_text_input_ = true;
+                continue;
+            }
+            drop_repeat_text_input_ = false;
+            const bool modifier =
+                sym == SDLK_LSHIFT || sym == SDLK_RSHIFT ||
+                sym == SDLK_LCTRL || sym == SDLK_RCTRL ||
+                sym == SDLK_LALT || sym == SDLK_RALT ||
+                sym == SDLK_LGUI || sym == SDLK_RGUI ||
+                sym == SDLK_CAPSLOCK || sym == SDLK_MODE;
+            if (!modifier && !ImGui::GetIO().WantTextInput) {
+                const bool repeatable =
+                    sym != SDLK_RETURN && sym != SDLK_KP_ENTER &&
+                    sym != SDLK_ESCAPE && sym != SDLK_PAUSE && sym != SDLK_F12;
+                const uint32_t pressed_ms =
+                    event.key.timestamp != 0 ? event.key.timestamp : SDL_GetTicks();
+                keyboard_autorepeat_.press(sym, pressed_ms, repeatable);
+            }
+        }
+        if (gdp_keyboard_model && event.type == SDL_TEXTINPUT &&
+            drop_repeat_text_input_) {
+            drop_repeat_text_input_ = false;
+            continue;
+        }
+        struct autorepeat_byte_capture {
+            keyboard_autorepeat &model;
+            const std::vector<uint8_t> &buffer;
+            size_t mark;
+            bool active;
+            ~autorepeat_byte_capture()
+            {
+                if (active && buffer.size() > mark)
+                    model.add_bytes(std::vector<uint8_t>(
+                        buffer.begin() + (std::ptrdiff_t)mark, buffer.end()));
+            }
+        } autorepeat_capture{
+            keyboard_autorepeat_, key_buf_, key_buf_.size(),
+            gdp_keyboard_model && keyboard_autorepeat_.holding() &&
+                (event.type == SDL_KEYDOWN || event.type == SDL_TEXTINPUT)};
 
         if (event.type == SDL_KEYDOWN)
         {
@@ -1988,6 +2045,17 @@ bool gui::process_events(partner &emu, bool &paused, dbg_action &action)
             }
         }
     }
+
+    if (gdp_keyboard_model) {
+        const std::vector<uint8_t> repeat = keyboard_autorepeat_.poll(
+            SDL_GetTicks(), gdp_keyboard->get_keyboard().autorepeat_enabled());
+        /* Do not let repeats run ahead of a busy guest: the keyboard line
+           carries about 30 keys a second, and a cursor key is three bytes. */
+        constexpr size_t repeat_backlog_limit = 6;
+        const size_t backlog = key_buf_.size() + gdp_keyboard->pending_key_count();
+        if (!repeat.empty() && !paused && backlog < repeat_backlog_limit)
+            key_buf_.insert(key_buf_.end(), repeat.begin(), repeat.end());
+    }
     return true;
 }
 
@@ -2054,6 +2122,7 @@ void gui::render_panels(partner &emu, bool &paused, dbg_action &action)
         if (ImGui::MenuItem("Reset"))
         {
             emu.reset();
+            keyboard_autorepeat_.clear();
             paused = true;
             display_.clear_all();
             display_.update();

@@ -45,6 +45,7 @@ set(IDP_GUI_SOURCES
     gui/file_dialog.cpp
     gui/screen_recorder.cpp
     gui/terminal_keymap.cpp
+    gui/keyboard_autorepeat.cpp
     gui/chrome_style.cpp
     gui/chrome_theme.cpp
     gui/custom_title_bar.cpp

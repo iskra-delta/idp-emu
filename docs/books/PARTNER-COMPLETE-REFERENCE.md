@@ -169,12 +169,12 @@ Important emulator behavior in GDP mode:
   - write: scroll latch
   - the pixel read follows `WBNK`; there is no byte-wide graphics-memory read
 - GDP PIO Port B bits 5 and 6 drive the SCB2675B `C1:C0` divider
-  (`00`=10, `01`=7, `10`=8, `11`=9 dots per character), while bit 7 selects
-  the 18 MHz or 24 MHz AVDC dot-clock path.
+  (`00`=10, `01`=7, `10`=8, `11`=9 dots per character), bit 7 selects
+  the 16 MHz or 24 MHz AVDC dot-clock path, and bit 0 is dot stretch for the
+  whole screen (user manual, Appendix D).
 - AVDC attribute bit 2 selects the 2 KiB user-defined character RAM (128
-  characters by 16 scan lines). Attribute bit 3 drives CMAC `DOTS`; because
-  `DOTS` is sampled at falling `BLANK`, dot stretching applies to the entire
-  following scan line rather than to one character. See
+  characters by 16 scan lines). Attribute bit 3 is "protect" and does not
+  affect the display. See
   [`AVDC-UDG.md`](../notes/patterns/AVDC-UDG.md) for the RAM map, safe access
   sequence, and a complete Z80 CP/M program.
 - Exact EF9367 and AVDC cycle counts, all AVDC IR decodes, screen starts,

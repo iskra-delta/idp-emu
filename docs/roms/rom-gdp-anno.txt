@@ -84,9 +84,10 @@
 ;;   0x25/0x27 : dx / dy   0x28-0x2b : x high/low, y high/low
 ;;   0x30-0x33 : gdp-local z80 pio.  port a bit 0 rbnk, 1 wbnk, 2 xor mode,
 ;;               3 fm0, 4 fm1, 7 scroll mode (active low).  port b drives the
-;;               scb2675 cmac: bit 1 cmode, 2 m/c, 3 ablue, 4 agreen,
-;;               6:5 dots per character (00=10 01=7 10=8 11=9), 7 dot clock
-;;               (0 = 18 mhz, 1 = 24 mhz).
+;;               scb2675 cmac: bit 0 dot stretch, 1 cmode, 2 m/c, 3 ablue,
+;;               4 agreen, 6:5 dots per character (00=10 01=7 10=8 11=9),
+;;               7 dot clock (0 = 16 mhz, 1 = 24 mhz) -- user manual,
+;;               appendix d.
 ;;   0x34/0x35 : avdc character latch / attribute latch
 ;;   0x36      : board glue, not an avdc register.  write = scroll latch;
 ;;               read bit 4 = restrict (last scan line of a character row),
@@ -394,7 +395,7 @@ boot_init_016d:
 017A  d3 33           out   (0x33),a                     ; port b becomes an output port
 017C  3e 18           ld    a,#0x18                      ; port a: fm0 and fm1 set, xor and scroll modes off
 017E  d3 30           out   (0x30),a                     ; drive the ef9367 board control lines
-0180  3e 6d           ld    a,#0x6d                      ; port b: 9 dots per character, 18 mhz dot clock
+0180  3e 6d           ld    a,#0x6d                      ; port b: dot stretch, 9 dots per character, 16 mhz dot clock
 0182  d3 32           out   (0x32),a                     ; drive the scb2675 cmac control lines
 0184  af              xor   a                            ; clear a
 0185  d3 39           out   (0x39),a                     ; avdc command 0x00 = master reset

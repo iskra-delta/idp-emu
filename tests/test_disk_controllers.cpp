@@ -219,6 +219,97 @@ static int test_i8272_read_data_not_ready()
     return fails;
 }
 
+static int test_i8272_ready_drive_without_diskette()
+{
+    int fails = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++fails; } } while (0)
+
+    // A ready drive without a diskette gives no index pulses: read data and
+    // read ID wait in the execution phase with no data request, no result
+    // and no interrupt.
+    fdc_read_capture cap{};
+    i8272_t fdc{};
+    i8272_init(&fdc);
+    fdc.read_sector = fdc_read_sector_cb;
+    fdc.user_data = &cap;
+    i8272_set_drive_ready(&fdc, 0, true);
+    i8272_set_drive_diskette(&fdc, 0, false);
+
+    const uint8_t read[] = {
+        I8272_CMD_READ_DATA | 0x40, 0x00, 0x00, 0x00, 0x01, 0x01, 0x12, 0x1B, 0xFF
+    };
+    for (uint8_t byte : read)
+        i8272_write_data(&fdc, byte);
+    for (int i = 0; i < 200000; ++i)
+        i8272_tick(&fdc);
+    CHECK(cap.calls == 0);
+    CHECK(fdc.phase == I8272_PHASE_EXECUTE);
+    CHECK((i8272_read_status(&fdc) & I8272_MSR_RQM) == 0u);
+    CHECK((i8272_read_status(&fdc) & I8272_MSR_CB) != 0u);
+    CHECK(!i8272_drq(&fdc));
+    CHECK(!fdc.irq_request);
+    CHECK(!fdc.int_pending);
+
+    // A controller reset returns it to idle.
+    i8272_reset(&fdc);
+    CHECK(fdc.phase == I8272_PHASE_IDLE);
+    CHECK(i8272_read_status(&fdc) == I8272_MSR_RQM);
+    CHECK(!fdc.waiting_for_diskette);
+
+    i8272_set_drive_ready(&fdc, 0, true);
+    i8272_set_drive_diskette(&fdc, 0, false);
+    i8272_write_data(&fdc, I8272_CMD_READ_ID | 0x40);
+    i8272_write_data(&fdc, 0x00);
+    for (int i = 0; i < 200000; ++i)
+        i8272_tick(&fdc);
+    CHECK(fdc.phase == I8272_PHASE_EXECUTE);
+    CHECK(!fdc.irq_request);
+    i8272_reset(&fdc);
+
+    // Recalibrate and sense drive status do not need a diskette.
+    i8272_set_drive_ready(&fdc, 0, true);
+    i8272_set_drive_diskette(&fdc, 0, false);
+    i8272_write_data(&fdc, I8272_CMD_RECALIBRATE);
+    i8272_write_data(&fdc, 0x00);
+    for (int i = 0; i < 200000 && !fdc.irq_request; ++i)
+        i8272_tick(&fdc);
+    CHECK(fdc.irq_request);
+    i8272_write_data(&fdc, I8272_CMD_SENSE_INT);
+    CHECK(i8272_read_data(&fdc) == I8272_ST0_SE);
+    CHECK(i8272_read_data(&fdc) == 0u);
+
+    i8272_write_data(&fdc, I8272_CMD_SENSE_DRIVE);
+    i8272_write_data(&fdc, 0x00);
+    const uint8_t st3 = i8272_read_data(&fdc);
+    CHECK((st3 & 0x20u) != 0u);   // ready
+    CHECK((st3 & 0x10u) != 0u);   // track 0
+    CHECK(fdc.phase == I8272_PHASE_IDLE);
+
+    // With the diskette back, read data completes as before.
+    i8272_set_drive_diskette(&fdc, 0, true);
+    for (uint8_t byte : read)
+        i8272_write_data(&fdc, byte);
+    CHECK(cap.calls == 1);
+    i8272_reset(&fdc);
+
+    // Inserting a diskette while a read waits lets the read go on.
+    i8272_set_drive_ready(&fdc, 0, true);
+    i8272_set_drive_diskette(&fdc, 0, false);
+    for (uint8_t byte : read)
+        i8272_write_data(&fdc, byte);
+    for (int i = 0; i < 1000; ++i)
+        i8272_tick(&fdc);
+    CHECK(cap.calls == 1);
+    i8272_set_drive_diskette(&fdc, 1, true);
+    CHECK(cap.calls == 1);
+    i8272_set_drive_diskette(&fdc, 0, true);
+    CHECK(cap.calls == 2);
+    CHECK(!fdc.waiting_for_diskette);
+
+#undef CHECK
+    return fails;
+}
+
 static int test_s1410_write6_command()
 {
     int fails = 0;
@@ -757,6 +848,7 @@ int main()
     int fails = 0;
     fails += test_i8272_write_data_command();
     fails += test_i8272_read_data_not_ready();
+    fails += test_i8272_ready_drive_without_diskette();
     fails += test_i8272_format_track_command();
     fails += test_i8272_multisector_terminal_count();
     fails += test_i8272_non_dma_and_dtl();

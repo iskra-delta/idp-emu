@@ -485,20 +485,24 @@ EF9367 `/IRQ` and conditioned AVDC `/IRQ` reach the PIO through `ASTB` and
 `BSTB`, respectively. They therefore participate in the PIO handshake and
 interrupt logic rather than being sampled through Port A.
 
-AVDC/CMAC-relevant Port B outputs:
+AVDC/CMAC-relevant Port B outputs (port `0x32`; functions per the Partner
+user manual, Appendix D):
 
 | Bits | Function |
 |------|----------|
-| 0 | `CA0`; no CMAC/clock connection shown |
+| 0 | `CA0`: dot stretch (CMAC `DOTS`) for the whole screen |
 | 1 | SCB2675 `CMODE` cursor mode |
 | 2 | SCB2675 `M/C` color/monochrome select |
 | 3 | SCB2675 `ABLUEF/ABLANK` |
 | 4 | SCB2675 `AGREENF/BKGND` |
 | 6:5 | SCB2675B `C1:C0` character divider (`00`=10, `01`=7, `10`=8, `11`=9 dots/character) |
-| 7 | AVDC dot-clock path (`0`=18 MHz, `1`=24 MHz) |
+| 7 | AVDC dot-clock path (`0`=16 MHz, `1`=24 MHz) |
 
 The AVDC character clock is therefore `DCLK / dots-per-character`; both the
 clock selection and divider affect raster timing, not just rendering width.
+With the firmware's settings both text modes have a 63 us line (80 x 9 dots
+at 16 MHz in 112 character times; 132 x 8 dots at 24 MHz in 190) and a frame
+of about 51 Hz; the manual's Appendix A gives 50 Hz.
 Exact register decodes, interlace/split behavior, and GDP/AVDC command-cycle
 cases are recorded in
 [`GDP-AVDC-CMAC-TIMING.md`](../notes/patterns/GDP-AVDC-CMAC-TIMING.md).
@@ -506,24 +510,28 @@ cases are recorded in
 The character generator has a 2 KiB writable character RAM. Attribute bit 2
 selects it instead of the character ROM, providing 128 user-defined characters
 with 16 scan-line bytes each. Character RAM is addressed as
-`0x2000 + (character & 0x7f) * 16 + line`; its board wiring swaps D0 and D7.
+`0x2000 + (character & 0x7f) * 16 + line`. UDG bytes are mirrored relative
+to the character ROM (bit 0 is the leftmost dot), and every lit UDG dot is
+stretched one dot to the right; both were measured on a real Partner and
+the board-level cause is not established.
 The complete programming procedure and a runnable CP/M example are in
 [`AVDC-UDG.md`](../notes/patterns/AVDC-UDG.md).
 
-On sheet 10/14 the SCB2675 CMAC D8 input is connected directly to D7. Thus in
-the nine-dot divider mode the fixed-ROM ninth displayed column repeats the
-eighth; it is not an independent glyph bit. The writable-character path has a
-separate board construction error which swaps D0 and D7. Consequently the
-tied D7/D8 inputs repeat the wrong visual endpoint for UDGs. This malformed
-UDG behavior is real Partner hardware behavior and must not be normalized in
-the emulator; in practice it is why the UDG facility was not used. The repeat
-defect is absent in 132-column mode because that mode displays eight dots per
-character and never shifts the tied D8 input.
+In the nine-dot divider mode the ninth displayed column of a ROM character is
+blank, as observed on the real machine; with dot stretch on, the eighth dot
+extends into it. (An earlier reading of sheet 10/14 had the SCB2675 CMAC D8
+input tied to D7, so that the ninth column would repeat the eighth; the real
+machine does not show that.) For UDGs the ninth column repeats bit 0, the
+leftmost dot (measured; see [`AVDC-UDG.md`](../notes/patterns/AVDC-UDG.md)).
+132-column mode displays eight dots per character and has no ninth column.
 
-CMAC `DOTS` is driven by attribute-data bit 3 (`ATTD3`). The SCB2675 samples
-this signal on the falling edge of `BLANK`, so it controls the entire following
-scan line. It is not a per-character attribute and is separate from the
-PIO-controlled dots-per-character divider.
+CMAC `DOTS` (dot stretch) is driven by PIO Port B bit 0. The firmware sets it
+for 80 columns (`0x65`; the boot ROM writes `0x6d`) and clears it for 132
+columns (`0xc4`), so 80-column text is shown with every lit dot one dot wider.
+It is separate from the dots-per-character divider. Attribute bit 3 is
+"protect" in the manual and does not affect the display. An earlier reading
+of the schematic had `DOTS` driven by attribute bit 3 (`ATTD3`), `CA0`
+unconnected and an 18 MHz clock; the manual supersedes it.
 
 ### 8.4 Board glue — port `0x36`
 

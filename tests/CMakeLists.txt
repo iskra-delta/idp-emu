@@ -56,6 +56,15 @@ target_link_libraries(test_terminal_keymap PRIVATE SDL2::SDL2)
 
 add_test(NAME terminal_keymap_unit COMMAND test_terminal_keymap)
 
+add_executable(test_keyboard_autorepeat
+    test_keyboard_autorepeat.cpp
+    ../src/gui/keyboard_autorepeat.cpp
+)
+
+target_include_directories(test_keyboard_autorepeat PRIVATE ${CMAKE_SOURCE_DIR}/src)
+
+add_test(NAME keyboard_autorepeat_unit COMMAND test_keyboard_autorepeat)
+
 add_executable(test_startup_input
     test_startup_input.cpp
     ../src/startup_input.cpp
@@ -157,6 +166,25 @@ target_include_directories(test_partner_gdp_keyboard PRIVATE ${CMAKE_SOURCE_DIR}
 
 add_test(NAME partner_gdp_keyboard_unit COMMAND test_partner_gdp_keyboard)
 
+add_executable(test_partner_keyboard_line
+    test_partner_keyboard_line.cpp
+    ../src/chips_impl.cpp
+    ../src/partner.cpp
+    ../src/partner_crt.cpp
+    ../src/partner_gdp.cpp
+    ../src/partner_gdp_keyboard.cpp
+    ../src/terminal/terminal_factory.cpp
+    ../src/terminal/vt52_terminal.cpp
+    ../src/gui/display.cpp
+)
+
+target_include_directories(test_partner_keyboard_line PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(test_partner_keyboard_line PRIVATE
+    GL_GLEXT_PROTOTYPES IDP_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
+target_link_libraries(test_partner_keyboard_line PRIVATE chipsex SDL2::SDL2 OpenGL::GL)
+
+add_test(NAME partner_keyboard_line_unit COMMAND test_partner_keyboard_line)
+
 add_executable(test_partner_gdp_memacc
     test_partner_gdp_memacc.cpp
     ../src/chips_impl.cpp
@@ -214,6 +242,28 @@ target_link_libraries(test_partner_gdp_hdd_boot PRIVATE
     chipsex SDL2::SDL2 OpenGL::GL)
 
 add_test(NAME partner_gdp_hdd_boot_integration COMMAND test_partner_gdp_hdd_boot)
+
+add_executable(test_partner_empty_floppy
+    test_partner_empty_floppy.cpp
+    ../src/chips_impl.cpp
+    ../src/partner.cpp
+    ../src/partner_crt.cpp
+    ../src/partner_gdp.cpp
+    ../src/partner_gdp_keyboard.cpp
+    ../src/terminal/terminal_factory.cpp
+    ../src/terminal/vt52_terminal.cpp
+    ../src/gui/display.cpp
+)
+
+target_include_directories(test_partner_empty_floppy PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(test_partner_empty_floppy PRIVATE
+    GL_GLEXT_PROTOTYPES
+    IDP_SOURCE_ROOT="${CMAKE_SOURCE_DIR}"
+)
+target_link_libraries(test_partner_empty_floppy PRIVATE
+    chipsex SDL2::SDL2 OpenGL::GL)
+
+add_test(NAME partner_empty_floppy_integration COMMAND test_partner_empty_floppy)
 
 if(UNIX)
     add_executable(test_partner_squid_sio
@@ -358,8 +408,10 @@ foreach(partner_test_target
     test_partner_crt_boot
     test_partner_crt_hdd_boot
     test_partner_gdp_memacc
+    test_partner_keyboard_line
     test_partner_gdp_boot
     test_partner_gdp_hdd_boot
+    test_partner_empty_floppy
     test_partner_external_im2
     test_partner_board
     test_partner_covox
