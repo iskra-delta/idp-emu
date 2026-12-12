@@ -154,6 +154,16 @@ boots can be given more time, and `--commands` can be repeated:
 Supported escapes are `\n`/`\r` (Enter), `\t` (Tab), `\b` (Backspace), `\e`
 (Escape), `\\`, and `\xNN` for an exact byte.
 
+### Screenshots
+
+Press **Print Screen**, **Ctrl+Shift+S**, or choose **Save Screenshot...** in
+the menu. The picture is taken at that moment, before you choose a file name,
+so it shows the screen exactly as it was even though the emulated Partner keeps
+running while the save dialog is open. It is the displayed picture, with the
+monitor effects, saved as PNG. The dialog suggests a time-stamped name in a
+`screenshots` folder in the folder the emulator was started from; Cancel
+discards the picture.
+
 ### Covox audio and recordings
 
 The emulator can attach a real-time 8-bit Covox DAC to either free port of the
