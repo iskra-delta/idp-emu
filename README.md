@@ -154,6 +154,26 @@ boots can be given more time, and `--commands` can be repeated:
 Supported escapes are `\n`/`\r` (Enter), `\t` (Tab), `\b` (Backspace), `\e`
 (Escape), `\\`, and `\xNN` for an exact byte.
 
+### Screenshots
+
+Press **Print Screen**, **Ctrl+Shift+S**, or choose **Save Screenshot...** in
+the menu. The picture is taken at that moment, before you choose a file name,
+so it shows the screen exactly as it was even though the emulated Partner keeps
+running while the save dialog is open. It is the displayed picture, with the
+monitor effects, saved as PNG. The dialog suggests a time-stamped name in a
+`screenshots` folder in the folder the emulator was started from; Cancel
+discards the picture.
+
+### Dark red screen background
+
+On the Partner G, a dark red background instead of black means that the running
+program displays characters with invalid text attributes. Only attributes with
+an upper hex digit of 0 to 3 are usable; any other makes the whole screen glitch
+on the real machine, although everything else looks fine in the emulator. The
+background turns black again when no displayed character, including spaces, has
+such an attribute. See
+[Text attributes](docs/notes/patterns/GDP-AVDC-CMAC-TIMING.md#text-attributes).
+
 ### Covox audio and recordings
 
 The emulator can attach a real-time 8-bit Covox DAC to either free port of the

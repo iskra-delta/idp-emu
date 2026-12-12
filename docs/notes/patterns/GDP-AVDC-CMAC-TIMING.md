@@ -607,6 +607,61 @@ and the scan-line/field boundary for display enable. Other initialization
 fields currently decode on write; tests should not rely on deliberately late,
 out-of-spec writes being delayed exactly like physical propagation.
 
+## Text Attributes
+
+Each displayed character has an attribute byte, written through port `35h`
+(Partner user manual, Appendix D):
+
+| Bit | Monochrome / color |
+| ---: | --- |
+| 0 | blink |
+| 1 | underline |
+| 2 | special character (user-defined, see below) |
+| 3 | protect |
+| 4 | highlight / red foreground |
+| 5 | reverse video / green background |
+| 6 | general purpose 2 / blue background |
+| 7 | general purpose 1 / red background |
+
+Port `32h` bit 2 selects monochrome or color; the BIOS uses monochrome. There
+only four upper nibbles are usable on the real machine. With any other the whole
+screen glitches (IDP-110).
+
+| Attribute | Text | Background |
+| --- | --- | --- |
+| `0xh` | regular green | black |
+| `1xh` | light green | black |
+| `2xh` | black | dark green |
+| `3xh` | black | regular green |
+
+These are the SCB2675's four monochrome intensities (datasheet, table 1): black,
+gray, white and highlight. The cursor has no color of its own: it swaps the text
+and background colors of the character it is on (datasheet, pin CURSOR).
+
+GDP pixels are regular green, like regular text. Where a lit GDP pixel lies under
+a character, the colors combine as follows (IDP-115):
+
+| Attribute | Background over graphics | Text over graphics |
+| --- | --- | --- |
+| `0xh` | black turns regular green | stays regular green |
+| `1xh` | black turns regular green | stays light green |
+| `2xh` | dark green turns light green | black turns regular green |
+| `3xh` | stays regular green | black turns regular green |
+
+With the intensities as two-bit levels (black 0, dark green 1, regular green 2,
+light green 3) this is one rule: a lit GDP pixel adds level 2 with a logical OR.
+The boot clock shows it: "Iskra Delta" is GDP text over AVDC spaces with
+attribute `20h`, light green letters in a dark green box. Matej Horvat's notes
+describe the same on a real Partner. The emulator applies
+the same rule to blinking text, the cursor and the reverse screen, which have
+not been checked on the real machine.
+
+While a displayed character, spaces included, has an attribute of `40h` or more
+in monochrome mode, the emulator draws black as dark red and otherwise ignores
+the two top bits. This is a warning, not a model of the glitch. The table is for the
+normal screen; with the reverse screen (port `32h` bit 4) the emulator's colors
+have not been checked against the real machine.
+
 ## Character Generator, UDG RAM, and Dot Stretch
 
 The AVDC produces character addresses and line addresses; the SCB2675 CMAC
@@ -648,7 +703,11 @@ last column look three dots wide, which the real machine does not show.
 The 80-column mode's 720 serialized dots occupy 1080 periods of the common
 24 MHz framebuffer raster, which is why the emulator's framebuffer is 1080
 pixels wide (132 columns take 1056 of them and are centered at x = 12; the
-1024-pixel EF9367 plane is centered at x = 28). Because the resulting 3:2
+1024-pixel EF9367 plane is centered at x = 28). Vertically both are centered in
+the 624-line raster: the BIOS's 26 rows of 11 scan lines (572 doubled lines)
+start at line 26 and the 512-line EF9367 plane at line 56, so the graphics sit
+in the middle of the text area, as `TEST.COM` on the games disk shows on a real
+Partner (IDP-104). Because the resulting 3:2
 ratio is fractional, the
 renderer preserves each dot's pixel coverage instead of rounding each edge to
 an integer. Otherwise identical isolated dots alternate between one and two

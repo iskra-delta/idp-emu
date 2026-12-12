@@ -1,6 +1,7 @@
 #include "partner_gdp.hpp"
 #include "gui/display.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
@@ -61,7 +62,15 @@ static bool test_sparse_ef_render_signature()
     uint64_t signature = 1469598103934665603ULL;
     for (size_t index = 0;
          index < (size_t)display::FB_W * (size_t)display::FB_H; ++index) {
-        signature ^= frame.data()[index];
+        const uint8_t level = frame.data()[index];
+        // GDP pixels have the level of regular text (IDP-115).
+        if (level != 0u && level != 168u) {
+            std::printf("test_partner_gdp_memacc: FAIL EF pixel level=%d\n", level);
+            return false;
+        }
+        // The signature covers the positions of the lit pixels; it dates from
+        // when their level was 144.
+        signature ^= level != 0u ? 144u : 0u;
         signature *= 1099511628211ULL;
     }
     // The 1080-pixel raster (IDP-37) places the 1024-pixel EF plane at x = 28
@@ -71,6 +80,218 @@ static bool test_sparse_ef_render_signature()
         std::printf("test_partner_gdp_memacc: FAIL sparse EF render signature=%llu\n",
                     (unsigned long long)signature);
         return false;
+    }
+    return true;
+}
+
+// IDP-104: on a real Partner the 512-line EF9367 plane sits in the middle of
+// the AVDC text area. TEST.COM on the games disk frames it with a border of E
+// characters on all 26 rows of 11 scan lines and leaves equal gaps above and
+// below the graphics. Both are centered vertically in the raster.
+static bool test_text_and_graphics_centered()
+{
+    partner_gdp_test_shim emu;
+    emu.reset();
+    emu.write_port(0x33, 0x07);
+    emu.write_port(0x33, 0x0F);
+    emu.write_port(0x32, 0x65);   // the BIOS's 80-column mode
+
+    scn2674_t &avdc = emu.mutable_avdc();
+    avdc.rows_per_screen = 26u;
+    avdc.chars_per_row = 80u;
+    avdc.scanlines_per_char_row = 11u;
+    avdc.scanlines_per_field_row = 11u;
+    avdc.start1_addr = 0u;
+    avdc.display_buffer_first_addr = 0u;
+    avdc.display_buffer_last_addr = 0x3FFFu;
+    avdc.use_row_table = false;
+    avdc.gfx_enabled = false;
+    avdc.interlace_enabled = false;
+    avdc.cursor_enabled = false;
+    // Every scan line of character 21h lit, in the first column of every row.
+    for (int line = 0; line < 11; ++line)
+        avdc.glyph_rom[0x21u][line] = 0xFFu;
+    for (int i = 0; i < 26 * 80; ++i) {
+        avdc.vram[i] = (i % 80) == 0 ? 0x21u : 0x20u;
+        avdc.attr_vram[i] = 0u;
+    }
+
+    ef9367_t &ef = emu.mutable_ef9367();
+    ef.cr1 = 0u;
+    ef.read_bank = 0u;
+    ef.mode_512_lines = true;
+    ef.scroll_offset = 0;
+    std::memset(ef.fb[0], 0xFF, sizeof(ef.fb[0]));
+
+    auto frame = std::make_unique<display>();
+    emu.render_to(*frame);
+    const auto extent = [&](int x, int &first, int &last) {
+        first = -1;
+        last = -1;
+        for (int y = 0; y < display::FB_H; ++y) {
+            if (frame->data()[(size_t)y * display::FB_W + x] != 0u) {
+                if (first < 0)
+                    first = y;
+                last = y;
+            }
+        }
+    };
+    int text_first = 0;
+    int text_last = 0;
+    int gfx_first = 0;
+    int gfx_last = 0;
+    extent(4, text_first, text_last);                    // text only
+    extent(display::FB_W / 2, gfx_first, gfx_last);     // graphics only
+    // 26 rows of 11 lines, doubled: 572 lines in the 624-line raster.
+    const bool text_ok = text_first >= 26 && text_last <= 26 + 572 - 1 &&
+        (text_first - 0) == (display::FB_H - 1 - text_last);
+    const bool gfx_ok = gfx_first == 56 && gfx_last == 56 + 512 - 1;
+    const int gap_above = gfx_first - text_first;
+    const int gap_below = text_last - gfx_last;
+    if (!text_ok || !gfx_ok || gap_above != gap_below) {
+        std::printf("test_partner_gdp_memacc: FAIL text spans lines %d-%d, "
+                    "graphics %d-%d; gap above %d, below %d\n",
+                    text_first, text_last, gfx_first, gfx_last, gap_above,
+                    gap_below);
+        return false;
+    }
+    return true;
+}
+
+// One character cell in the BIOS's 80-column monochrome mode, with its left
+// half of dots lit, over a graphics plane that is empty or completely lit.
+struct attribute_cell {
+    int text = -1;         // level of a lit dot
+    int background = -1;   // level of an unlit dot
+    bool warning = false;  // the screen background is dark red
+    int graphics = -1;     // level of the screen away from the text
+    int brightest = -1;    // highest level in the picture
+};
+
+static attribute_cell render_attribute_cell(uint8_t attribute, bool graphics,
+                                            uint8_t pio_b = 0x64,
+                                            bool cursor = false)
+{
+    // The emulator embeds its RAM: keep it off Windows' 1 MiB stack.
+    const auto machine = std::make_unique<partner_gdp_test_shim>();
+    partner_gdp_test_shim &emu = *machine;
+    emu.reset();
+    emu.write_port(0x33, 0x07);
+    emu.write_port(0x33, 0x0F);
+    emu.write_port(0x32, pio_b);
+
+    scn2674_t &avdc = emu.mutable_avdc();
+    avdc.rows_per_screen = 26u;
+    avdc.chars_per_row = 80u;
+    avdc.scanlines_per_char_row = 11u;
+    avdc.scanlines_per_field_row = 11u;
+    avdc.start1_addr = 0u;
+    avdc.display_buffer_first_addr = 0u;
+    avdc.display_buffer_last_addr = 0x3FFFu;
+    avdc.use_row_table = false;
+    avdc.gfx_enabled = false;
+    avdc.interlace_enabled = false;
+    avdc.cursor_enabled = false;
+    std::memset(avdc.vram, 0x20, sizeof(avdc.vram));
+    std::memset(avdc.attr_vram, 0, sizeof(avdc.attr_vram));
+    for (int line = 0; line < 11; ++line) {
+        avdc.glyph_rom[0x21u][line] = 0xF0u;
+        avdc.glyph_rom[0x22u][line] = 0xFFu;
+    }
+    // Row 13, column 40: the middle of the screen, inside the graphics plane.
+    avdc.vram[13 * 80 + 40] = 0x21u;
+    avdc.attr_vram[13 * 80 + 40] = attribute;
+    // Light text on both sides shares edge pixels with the cell.
+    avdc.vram[13 * 80 + 39] = 0x22u;
+    avdc.attr_vram[13 * 80 + 39] = 0x10u;
+    avdc.vram[13 * 80 + 41] = 0x22u;
+    avdc.attr_vram[13 * 80 + 41] = 0x10u;
+    avdc.cursor_enabled = cursor;
+    avdc.cursor_blink_on = true;
+    avdc.cursor_first_line = 0u;
+    avdc.cursor_last_line = 10u;
+    avdc.cursor_addr = 13 * 80 + 40;
+
+    ef9367_t &ef = emu.mutable_ef9367();
+    ef.cr1 = 0u;
+    ef.read_bank = 0u;
+    ef.mode_512_lines = true;
+    ef.scroll_offset = 0;
+    std::memset(ef.fb[0], graphics ? 0xFF : 0x00, sizeof(ef.fb[0]));
+
+    auto frame = std::make_unique<display>();
+    emu.render_to(*frame);
+    // A cell is 13.5 pixels wide and 22 lines high; the text starts at line
+    // 26. Take a pixel well inside the lit and the unlit half.
+    const size_t line = (size_t)(26 + 13 * 22 + 11) * display::FB_W;
+    return {frame->data()[line + 540 + 3], frame->data()[line + 540 + 9],
+            frame->background_warning(), frame->data()[line + 200],
+            *std::max_element(frame->data(),
+                              frame->data() + display::FB_W * display::FB_H)};
+}
+
+// IDP-110: the four usable upper attribute nibbles in monochrome mode.
+// IDP-115: a lit GDP pixel under a character adds level 2 of the four levels
+// (black 0, dark 1, regular 2, light 3) with a logical OR.
+static bool test_text_attribute_colors()
+{
+    constexpr int DARK = 88;
+    constexpr int REGULAR = 168;
+    constexpr int LIGHT = 232;
+    struct expectation {
+        uint8_t attribute;
+        int text;
+        int background;
+        int text_over_graphics;
+        int background_over_graphics;
+    };
+    for (const expectation want : {
+             expectation{0x00, REGULAR, 0, REGULAR, REGULAR},
+             expectation{0x10, LIGHT, 0, LIGHT, REGULAR},
+             expectation{0x20, 0, DARK, REGULAR, LIGHT},
+             expectation{0x30, 0, REGULAR, REGULAR, REGULAR}}) {
+        const attribute_cell cell = render_attribute_cell(want.attribute, false);
+        if (cell.text != want.text || cell.background != want.background) {
+            std::printf("test_partner_gdp_memacc: FAIL attribute %02Xh: text "
+                        "%d on %d, expected %d on %d\n", want.attribute,
+                        cell.text, cell.background, want.text, want.background);
+            return false;
+        }
+        // The cursor has no color of its own: it swaps these two.
+        const attribute_cell cursor =
+            render_attribute_cell(want.attribute, false, 0x64, true);
+        if (cursor.text != want.background || cursor.background != want.text) {
+            std::printf("test_partner_gdp_memacc: FAIL cursor on attribute "
+                        "%02Xh: text %d on %d, expected %d on %d\n",
+                        want.attribute, cursor.text, cursor.background,
+                        want.background, want.text);
+            return false;
+        }
+        const attribute_cell over = render_attribute_cell(want.attribute, true);
+        const attribute_cell cursor_over =
+            render_attribute_cell(want.attribute, true, 0x64, true);
+        if (over.text != want.text_over_graphics ||
+            over.background != want.background_over_graphics ||
+            cursor_over.text != want.background_over_graphics ||
+            cursor_over.background != want.text_over_graphics) {
+            std::printf("test_partner_gdp_memacc: FAIL attribute %02Xh over "
+                        "graphics: text %d on %d, with the cursor %d on %d\n",
+                        want.attribute, over.text, over.background,
+                        cursor_over.text, cursor_over.background);
+            return false;
+        }
+        // No other level appears anywhere, such as the sum of the two.
+        if (cell.brightest > LIGHT || over.brightest > LIGHT) {
+            std::printf("test_partner_gdp_memacc: FAIL attribute %02Xh: level %d "
+                        "is brighter than light green\n", want.attribute,
+                        std::max(cell.brightest, over.brightest));
+            return false;
+        }
+        if (over.graphics != REGULAR) {
+            std::printf("test_partner_gdp_memacc: FAIL graphics have level %d, "
+                        "not that of regular text\n", over.graphics);
+            return false;
+        }
     }
     return true;
 }
@@ -94,6 +315,85 @@ static void configure_test_text_raster(partner_gdp_test_shim &emu)
     avdc.gfx_enabled = false;
     avdc.interlace_enabled = false;
     avdc.cursor_enabled = false;
+}
+
+// The test raster (configure_test_text_raster) is one row of one scan line,
+// doubled; the text area is centered vertically, so its first line is here.
+static const uint8_t *test_text_line(const display &frame)
+{
+    return frame.data() + (size_t)((display::FB_H - 2) / 2) * display::FB_W;
+}
+
+// IDP-110: in monochrome mode a displayed attribute with an upper nibble of 4
+// to F turns the black background of the whole screen dark red.
+static bool test_invalid_text_attributes_warn()
+{
+    for (int attribute = 0; attribute <= 0xFF; ++attribute) {
+        const attribute_cell cell =
+            render_attribute_cell((uint8_t)attribute, false);
+        if (cell.warning != (attribute >= 0x40)) {
+            std::printf("test_partner_gdp_memacc: FAIL attribute %02Xh: red "
+                        "background %s\n", attribute, cell.warning ? "on" : "off");
+            return false;
+        }
+        // The two top bits do not change the character itself.
+        const attribute_cell valid =
+            render_attribute_cell((uint8_t)(attribute & 0x3F), false);
+        if (cell.text != valid.text || cell.background != valid.background) {
+            std::printf("test_partner_gdp_memacc: FAIL attribute %02Xh is not "
+                        "drawn as %02Xh\n", attribute, attribute & 0x3F);
+            return false;
+        }
+        // Port 32h bit 2 off: color mode, where these bits are colors.
+        if (render_attribute_cell((uint8_t)attribute, false, 0x60).warning) {
+            std::printf("test_partner_gdp_memacc: FAIL attribute %02Xh: red "
+                        "background in color mode\n", attribute);
+            return false;
+        }
+    }
+
+    const auto machine = std::make_unique<partner_gdp_test_shim>();
+    partner_gdp_test_shim &emu = *machine;
+    emu.reset();
+    configure_test_text_raster(emu);
+    scn2674_t &avdc = emu.mutable_avdc();
+    avdc.chars_per_row = 80u;
+    std::memset(avdc.vram, 0x20, sizeof(avdc.vram));
+    std::memset(avdc.attr_vram, 0, sizeof(avdc.attr_vram));
+    const auto picture = std::make_unique<display>();
+    display &frame = *picture;
+    const auto warns = [&]() {
+        emu.render_to(frame);
+        return frame.background_warning();
+    };
+    // Only the first 80 characters are displayed.
+    avdc.attr_vram[80] = 0x40u;
+    avdc.attr_vram[0x2000] = 0xF0u;
+    if (warns()) {
+        std::puts("test_partner_gdp_memacc: FAIL an attribute that is not "
+                  "displayed turned the background red");
+        return false;
+    }
+    avdc.attr_vram[79] = 0x40u;   // a space
+    if (!warns()) {
+        std::puts("test_partner_gdp_memacc: FAIL a space with an invalid "
+                  "attribute did not turn the background red");
+        return false;
+    }
+    // A screen of spaces still shows their background.
+    avdc.attr_vram[79] = 0x30u;
+    if (warns() || frame_pixels(frame) == 0u) {
+        std::puts("test_partner_gdp_memacc: FAIL the green background of a "
+                  "space is missing");
+        return false;
+    }
+    avdc.attr_vram[79] = 0x00u;
+    if (warns()) {
+        std::puts("test_partner_gdp_memacc: FAIL the background stayed red "
+                  "after the attribute was corrected");
+        return false;
+    }
+    return true;
 }
 
 static size_t render_test_frame(partner_gdp_test_shim &emu)
@@ -228,8 +528,9 @@ static bool test_text_columns_fit_the_raster()
         int first = -1;
         int last = -1;
         int lit = 0;
+        const uint8_t *line = test_text_line(*frame);
         for (int x = 0; x < display::FB_W; ++x) {
-            if (frame->data()[x] != 0u) {
+            if (line[x] != 0u) {
                 if (first < 0)
                     first = x;
                 last = x;
@@ -288,7 +589,7 @@ static bool test_80_column_dot_rasterization()
         int energy = 0;
         int covered_pixels = 0;
         for (int x = 0; x < display::FB_W; ++x) {
-            const int value = isolated_frame->data()[x];
+            const int value = test_text_line(*isolated_frame)[x];
             energy += value;
             covered_pixels += value != 0;
         }
@@ -311,7 +612,7 @@ static bool test_80_column_dot_rasterization()
     emu.render_to(*nine_dot_frame);
     int nine_dot_energy = 0;
     for (int x = 0; x < display::FB_W; ++x)
-        nine_dot_energy += nine_dot_frame->data()[x];
+        nine_dot_energy += test_text_line(*nine_dot_frame)[x];
     if (nine_dot_energy != reference_energy * 3) {
         std::printf("test_partner_gdp_memacc: FAIL 80-column UDG data 1 "
                     "(energy=%d expected=%d)\n",
@@ -326,7 +627,7 @@ static bool test_80_column_dot_rasterization()
     emu.render_to(*udg_132_frame);
     int udg_132_lit = 0;
     for (int x = 0; x < display::FB_W; ++x)
-        udg_132_lit += udg_132_frame->data()[x] != 0u;
+        udg_132_lit += test_text_line(*udg_132_frame)[x] != 0u;
     if (udg_132_lit != 2) {
         std::printf("test_partner_gdp_memacc: FAIL UDG ninth dot leaked "
                     "into 132-column mode (lit=%d)\n", udg_132_lit);
@@ -347,7 +648,7 @@ static bool test_80_column_dot_rasterization()
         int last = -1;
         lit = 0;
         for (int x = 0; x < display::FB_W; ++x) {
-            const int value = rom_frame->data()[x];
+            const int value = test_text_line(*rom_frame)[x];
             energy += value;
             if (value != 0) {
                 first = std::min(first, x);
@@ -391,7 +692,7 @@ static bool test_80_column_dot_rasterization()
     avdc.cursor_last_line = 0u;
     auto cursor_frame = std::make_unique<display>();
     emu.render_to(*cursor_frame);
-    const uint8_t *cursor_pixels = cursor_frame->data();
+    const uint8_t *cursor_pixels = test_text_line(*cursor_frame);
     int first = display::FB_W;
     int last = -1;
     int lit = 0;
@@ -481,7 +782,7 @@ static uint32_t render_udg_dots_24mhz(uint8_t pio_b, uint8_t cell0,
         auto frame = std::make_unique<display>();
         emu.render_to(*frame);
         for (int x = 0; x < display::FB_W; ++x)
-            if (frame->data()[x] != 0u)
+            if (test_text_line(*frame)[x] != 0u)
                 return x;
         return -1;
     };
@@ -497,7 +798,7 @@ static uint32_t render_udg_dots_24mhz(uint8_t pio_b, uint8_t cell0,
     emu.render_to(*frame);
     uint32_t mask = 0u;
     for (int x = 0; x < display::FB_W; ++x) {
-        if (frame->data()[x] == 0u)
+        if (test_text_line(*frame)[x] == 0u)
             continue;
         const int dot = x - origin;
         if (dot < 0 || dot >= 20)
@@ -927,6 +1228,12 @@ static bool test_ultimate_avdc_access_and_ready(bool columns132)
 int main()
 {
     if (!test_sparse_ef_render_signature())
+        return 1;
+    if (!test_text_and_graphics_centered())
+        return 1;
+    if (!test_text_attribute_colors())
+        return 1;
+    if (!test_invalid_text_attributes_warn())
         return 1;
     if (!test_gdp_pio_idle_stability())
         return 1;

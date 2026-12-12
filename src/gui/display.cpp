@@ -44,6 +44,7 @@ uniform float monitor_bloom;
 uniform float monitor_scanline;
 uniform float monitor_mask;
 uniform float monitor_vignette;
+uniform float background_warning;   // 1 = black parts of the picture dark red
 
 float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 345.45));
@@ -62,6 +63,23 @@ vec3 decode_index_rgb(int code) {
         (r != 0) ? hi : 0.0,
         (g != 0) ? hi : 0.0,
         (b != 0) ? hi : 0.0);
+}
+
+// The light level of highlighted AVDC text (232 of 255) is drawn in a lighter
+// tint of the monitor's own color, so that it stands out from regular text and
+// graphics (168).
+vec3 tint_light_level(vec3 color, float signal) {
+    float peak = max(max(phosphor_core.r, phosphor_core.g), max(phosphor_core.b, 0.001));
+    vec3 light = mix(phosphor_core / peak, vec3(1.0), 0.40);
+    float amount = smoothstep(0.70, 0.88, signal);
+    return mix(color, light * max(max(color.r, color.g), color.b), amount);
+}
+
+// Dark red where the picture is black; text, green backgrounds and graphics
+// keep their colors.
+vec3 warn_background(vec3 color, float signal, float mask) {
+    float black = background_warning * (1.0 - smoothstep(0.02, 0.20, signal));
+    return mix(color, max(color, vec3(0.34, 0.0, 0.02)), black * mask);
 }
 
 float decode_mono_index_signal(float sample_r) {
@@ -113,11 +131,12 @@ void main() {
         if (code >= 240) {
             color = decode_index_rgb(code);
         } else {
-            color = phosphor_core * (code_f / 255.0);
+            color = tint_light_level(phosphor_core * (code_f / 255.0), code_f / 255.0);
         }
         color = (color - vec3(0.5)) * monitor_contrast + vec3(0.5);
         color *= monitor_brightness;
-        FragColor = vec4(clamp(color, vec3(0.0), vec3(1.0)), 1.0);
+        color = warn_background(clamp(color, vec3(0.0), vec3(1.0)), code_f / 255.0, 1.0);
+        FragColor = vec4(color, 1.0);
         return;
     }
 
@@ -192,6 +211,11 @@ void main() {
         // Reflective sheen and panel texture.
         float sheen = pow(1.0 - abs(uv.y * 2.0 - 1.0), 3.5) * 0.05;
         float grain = (hash21(uv * resolution * 0.35 + time_sec * 0.03) - 0.5) * 0.02;
+        // The panel shows black as light paper: that is what turns red. The
+        // red is lighter here, so that the dark ink stays readable.
+        if (level == 0) {
+            color = mix(color, vec3(0.74, 0.27, 0.21), background_warning);
+        }
         color += vec3(0.04, 0.05, 0.03) * sheen + vec3(grain);
 
         // Pixel matrix + inter-cell gaps.
@@ -213,6 +237,9 @@ void main() {
         return;
     }
 
+)"
+// MSVC limits one string literal to 16 KB, so the shader is in two parts.
+R"(
     // Color CRT path: board-driven text color/mono controls, then analog CRT pass.
     if (monitor_mode == 3) {
         float px_code_f = floor(pixel_code * 255.0 + 0.5);
@@ -263,7 +290,7 @@ void main() {
 
         color = (color - vec3(0.5)) * monitor_contrast + vec3(0.5);
         color *= monitor_brightness;
-        color = clamp(color, vec3(0.0), vec3(1.0));
+        color = warn_background(clamp(color, vec3(0.0), vec3(1.0)), pixel_raw, edge_mask);
         FragColor = vec4(color, 1.0);
         return;
     }
@@ -324,7 +351,7 @@ void main() {
         color = (color - vec3(0.5)) * monitor_contrast + vec3(0.5);
         color *= monitor_brightness;
         color *= edge_mask;
-        color = clamp(color, vec3(0.0), vec3(1.0));
+        color = warn_background(clamp(color, vec3(0.0), vec3(1.0)), pixel_raw, edge_mask);
         FragColor = vec4(color, 1.0);
         return;
     }
@@ -353,6 +380,7 @@ void main() {
     }
     vec3 color = phosphor_core * beam;
     color += phosphor_glow * (bloom * 1.22 * monitor_bloom + trail * 0.25) * bloom_weight;
+    color = tint_light_level(min(color, vec3(1.0)), pixel_raw);
 
     // Stable scanlines (removed time-drift to avoid visible blinking).
     float scanline = 0.88 + 0.12 * sin(uv.y * resolution.y * 3.14159265);
@@ -382,7 +410,7 @@ void main() {
     color = (color - vec3(0.5)) * monitor_contrast + vec3(0.5);
     color *= monitor_brightness;
     color *= edge_mask;
-    color = clamp(color, vec3(0.0), vec3(1.0));
+    color = warn_background(clamp(color, vec3(0.0), vec3(1.0)), pixel_raw, edge_mask);
 
     FragColor = vec4(color, 1.0);
 }
@@ -630,6 +658,7 @@ void display::apply_crt()
     glUniform1f(glGetUniformLocation(shader_, "monitor_scanline"), monitor_scanline_strength_);
     glUniform1f(glGetUniformLocation(shader_, "monitor_mask"), monitor_mask_strength_);
     glUniform1f(glGetUniformLocation(shader_, "monitor_vignette"), monitor_vignette_);
+    glUniform1f(glGetUniformLocation(shader_, "background_warning"), background_warning_ ? 1.0f : 0.0f);
     glUniform3f(glGetUniformLocation(shader_, "text_fg"), text_fg_r_, text_fg_g_, text_fg_b_);
     glUniform3f(glGetUniformLocation(shader_, "text_bg"), text_bg_r_, text_bg_g_, text_bg_b_);
     glUniform1f(glGetUniformLocation(shader_, "text_reverse"), text_reverse_video_ ? 1.0f : 0.0f);
@@ -777,12 +806,14 @@ void display::set_index_pixel(int x, int y, uint8_t index4)
 void display::clear()
 {
     memset(fb_.data(), 0, fb_.size());
+    background_warning_ = false;
 }
 
 void display::clear_all()
 {
     memset(fb_.data(), 0, fb_.size());
     memset(ghost_fb_.data(), 0, ghost_fb_.size());
+    background_warning_ = false;
 }
 
 void display::draw_char(int col, int row, char c, uint8_t fg_level, uint8_t bg_level)

@@ -651,6 +651,17 @@ void gui::open_remote_debugger_dialog()
 void gui::open_screenshot_dialog()
 {
     namespace fs = std::filesystem;
+    // Take the picture now: the emulator keeps running while the dialog is
+    // open, so the screen may have changed by the time a file is chosen.
+    std::vector<uint8_t> pixels;
+    int width = 0;
+    int height = 0;
+    if (!display_.capture_rgba(pixels, width, height, file_operation_error_))
+    {
+        open_file_operation_error_popup_ = true;
+        return;
+    }
+
     const fs::path path = unused_screenshot_path();
     std::error_code ec;
     fs::create_directories(path.parent_path(), ec);
@@ -671,6 +682,9 @@ void gui::open_screenshot_dialog()
     request.default_extension = ".png";
     file_dialog_.open(std::move(request));
     pending_file_dialog_action_ = file_dialog_action::save_screenshot;
+    screenshot_pixels_ = std::move(pixels);
+    screenshot_width_ = width;
+    screenshot_height_ = height;
     screenshot_saved_path_.clear();
     file_operation_error_.clear();
 }
@@ -792,6 +806,9 @@ void gui::render_file_dialog(partner &emu)
 
     const file_dialog_action action = pending_file_dialog_action_;
     pending_file_dialog_action_ = file_dialog_action::none;
+    // A captured screenshot lives only as long as its dialog.
+    std::vector<uint8_t> screenshot_pixels = std::move(screenshot_pixels_);
+    screenshot_pixels_.clear();
     const bool restore_machine_configuration =
         action == file_dialog_action::select_machine_rom ||
         action == file_dialog_action::select_machine_floppy ||
@@ -814,11 +831,14 @@ void gui::render_file_dialog(partner &emu)
 
         case file_dialog_action::save_screenshot:
         {
-            std::vector<uint8_t> pixels;
-            int width = 0;
-            int height = 0;
-            if (!display_.capture_rgba(pixels, width, height, file_operation_error_) ||
-                !write_png(result->path, pixels, width, height, file_operation_error_))
+            if (screenshot_pixels.empty())
+            {
+                file_operation_error_ = "The screenshot was not captured.";
+                open_file_operation_error_popup_ = true;
+                return;
+            }
+            if (!write_png(result->path, screenshot_pixels, screenshot_width_,
+                           screenshot_height_, file_operation_error_))
             {
                 open_file_operation_error_popup_ = true;
                 return;
@@ -1826,6 +1846,29 @@ bool gui::process_events(partner &emu, bool &paused, dbg_action &action)
             continue;
         }
 
+        // Print Screen takes a screenshot and never reaches the Partner.
+        // Windows may report this key only when it is released, so react to
+        // the press if one arrives, otherwise to the release: once per press.
+        if ((event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) &&
+            event.key.keysym.sym == SDLK_PRINTSCREEN)
+        {
+            if (event.type == SDL_KEYDOWN)
+            {
+                if (event.key.repeat == 0 && !print_screen_pressed_)
+                {
+                    print_screen_pressed_ = true;
+                    open_screenshot_dialog();
+                }
+            }
+            else
+            {
+                if (!print_screen_pressed_)
+                    open_screenshot_dialog();
+                print_screen_pressed_ = false;
+            }
+            continue;
+        }
+
         if (event.type == SDL_KEYUP)
         {
             key_repeat_limiter_.release(event.key.keysym.sym);
@@ -2130,7 +2173,7 @@ void gui::render_panels(partner &emu, bool &paused, dbg_action &action)
         if (ImGui::MenuItem("Machine Configuration..."))
             open_machine_configuration_dialog(emu);
         ImGui::Separator();
-        if (ImGui::MenuItem("Save Screenshot...", "Ctrl+Shift+S"))
+        if (ImGui::MenuItem("Save Screenshot...", "Ctrl+Shift+S, Print Screen"))
             open_screenshot_dialog();
         if (ImGui::MenuItem("Start Recording...", "Ctrl+Shift+R", false,
                             !screen_recorder_.is_recording()))

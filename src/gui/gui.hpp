@@ -153,6 +153,13 @@ private:
     std::unordered_map<std::string, uint32_t> key_blink_until_ms_{};
     dap_debugger *remote_debugger_ = nullptr;
     std::string screenshot_saved_path_;
+    // The picture a screenshot request captured, kept until the save dialog
+    // closes: it is written on Save and dropped on Cancel.
+    std::vector<uint8_t> screenshot_pixels_;
+    int screenshot_width_ = 0;
+    int screenshot_height_ = 0;
+    // Print Screen was pressed and handled; its release is then ignored.
+    bool print_screen_pressed_ = false;
     std::string recording_error_;
     std::string recording_saved_path_;
     std::string file_operation_error_;
