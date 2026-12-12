@@ -371,7 +371,9 @@ void partner_gdp::render_to(display &disp)
 
     // 1) GDP boot plane (EF9367):
     // Partner GDP composes graphics in a 1080x624 visible raster where the
-    // 1024x512 EF plane is centered.  The width is the 80-column text line
+    // 1024x512 EF plane is centered.  The AVDC text area is centered in the
+    // same raster (below), so the EF plane sits in the middle of the text
+    // area, as on a real Partner (IDP-104).  The width is the 80-column text line
     // (80 x 9 dots at 16 MHz = 1080 periods of 24 MHz).  Map that "full
     // raster" into our display.
     constexpr int FULL_W = 1080;
@@ -444,8 +446,11 @@ void partner_gdp::render_to(display &disp)
     }
 
     // 2) AVDC text plane:
-    // Partner AVDC text is 26 rows of 12 scan lines, shown doubled
-    // vertically (624 lines).  Horizontally each mode keeps its own dot
+    // The BIOS's AVDC text is 26 rows of 11 scan lines, shown doubled
+    // vertically (572 lines), and centered vertically in the 624-line
+    // raster like the EF plane.  On a real Partner TEST.COM on the games
+    // disk frames the graphics with a border of E characters on all 26 rows
+    // and leaves equal gaps above and below them (IDP-104).  Horizontally each mode keeps its own dot
     // clock: 80 columns span 1080 and 132 columns 1056 of the 1080-pixel
     // raster, both centered, without stretching the character cells.
     // IR4/IR5 determine the logical rows and columns.  CA7 does not cap the
@@ -548,7 +553,7 @@ void partner_gdp::render_to(display &disp)
         1, (int)std::lround((double)(avdc_cols * avdc_char_w) * avdc_clock_scale));
     const double avdc_x_off = ((double)FULL_W - (double)avdc_active_raster_w) * 0.5;
     const int avdc_glyph_top = std::max(0, (avdc_char_h_logical - AVDC_GLYPH_ROWS) / 2);
-    const int avdc_y_off = 0;
+    const int avdc_y_off = (FULL_H - avdc_rows * avdc_char_h) / 2;
     const int avdc_underline_scan = std::clamp(
         (int)avdc_.underline_line, 0, avdc_logical_scanlines - 1);
     const bool avdc_text_blink_on = avdc_.character_blink_on;

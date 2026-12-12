@@ -75,6 +75,80 @@ static bool test_sparse_ef_render_signature()
     return true;
 }
 
+// IDP-104: on a real Partner the 512-line EF9367 plane sits in the middle of
+// the AVDC text area. TEST.COM on the games disk frames it with a border of E
+// characters on all 26 rows of 11 scan lines and leaves equal gaps above and
+// below the graphics. Both are centered vertically in the raster.
+static bool test_text_and_graphics_centered()
+{
+    partner_gdp_test_shim emu;
+    emu.reset();
+    emu.write_port(0x33, 0x07);
+    emu.write_port(0x33, 0x0F);
+    emu.write_port(0x32, 0x65);   // the BIOS's 80-column mode
+
+    scn2674_t &avdc = emu.mutable_avdc();
+    avdc.rows_per_screen = 26u;
+    avdc.chars_per_row = 80u;
+    avdc.scanlines_per_char_row = 11u;
+    avdc.scanlines_per_field_row = 11u;
+    avdc.start1_addr = 0u;
+    avdc.display_buffer_first_addr = 0u;
+    avdc.display_buffer_last_addr = 0x3FFFu;
+    avdc.use_row_table = false;
+    avdc.gfx_enabled = false;
+    avdc.interlace_enabled = false;
+    avdc.cursor_enabled = false;
+    // Every scan line of character 21h lit, in the first column of every row.
+    for (int line = 0; line < 11; ++line)
+        avdc.glyph_rom[0x21u][line] = 0xFFu;
+    for (int i = 0; i < 26 * 80; ++i) {
+        avdc.vram[i] = (i % 80) == 0 ? 0x21u : 0x20u;
+        avdc.attr_vram[i] = 0u;
+    }
+
+    ef9367_t &ef = emu.mutable_ef9367();
+    ef.cr1 = 0u;
+    ef.read_bank = 0u;
+    ef.mode_512_lines = true;
+    ef.scroll_offset = 0;
+    std::memset(ef.fb[0], 0xFF, sizeof(ef.fb[0]));
+
+    auto frame = std::make_unique<display>();
+    emu.render_to(*frame);
+    const auto extent = [&](int x, int &first, int &last) {
+        first = -1;
+        last = -1;
+        for (int y = 0; y < display::FB_H; ++y) {
+            if (frame->data()[(size_t)y * display::FB_W + x] != 0u) {
+                if (first < 0)
+                    first = y;
+                last = y;
+            }
+        }
+    };
+    int text_first = 0;
+    int text_last = 0;
+    int gfx_first = 0;
+    int gfx_last = 0;
+    extent(4, text_first, text_last);                    // text only
+    extent(display::FB_W / 2, gfx_first, gfx_last);     // graphics only
+    // 26 rows of 11 lines, doubled: 572 lines in the 624-line raster.
+    const bool text_ok = text_first >= 26 && text_last <= 26 + 572 - 1 &&
+        (text_first - 0) == (display::FB_H - 1 - text_last);
+    const bool gfx_ok = gfx_first == 56 && gfx_last == 56 + 512 - 1;
+    const int gap_above = gfx_first - text_first;
+    const int gap_below = text_last - gfx_last;
+    if (!text_ok || !gfx_ok || gap_above != gap_below) {
+        std::printf("test_partner_gdp_memacc: FAIL text spans lines %d-%d, "
+                    "graphics %d-%d; gap above %d, below %d\n",
+                    text_first, text_last, gfx_first, gfx_last, gap_above,
+                    gap_below);
+        return false;
+    }
+    return true;
+}
+
 static void configure_test_text_raster(partner_gdp_test_shim &emu)
 {
     // PIO B: mode 0 outputs, monochrome, 8 dots/character at 16 MHz.
@@ -94,6 +168,13 @@ static void configure_test_text_raster(partner_gdp_test_shim &emu)
     avdc.gfx_enabled = false;
     avdc.interlace_enabled = false;
     avdc.cursor_enabled = false;
+}
+
+// The test raster (configure_test_text_raster) is one row of one scan line,
+// doubled; the text area is centered vertically, so its first line is here.
+static const uint8_t *test_text_line(const display &frame)
+{
+    return frame.data() + (size_t)((display::FB_H - 2) / 2) * display::FB_W;
 }
 
 static size_t render_test_frame(partner_gdp_test_shim &emu)
@@ -228,8 +309,9 @@ static bool test_text_columns_fit_the_raster()
         int first = -1;
         int last = -1;
         int lit = 0;
+        const uint8_t *line = test_text_line(*frame);
         for (int x = 0; x < display::FB_W; ++x) {
-            if (frame->data()[x] != 0u) {
+            if (line[x] != 0u) {
                 if (first < 0)
                     first = x;
                 last = x;
@@ -288,7 +370,7 @@ static bool test_80_column_dot_rasterization()
         int energy = 0;
         int covered_pixels = 0;
         for (int x = 0; x < display::FB_W; ++x) {
-            const int value = isolated_frame->data()[x];
+            const int value = test_text_line(*isolated_frame)[x];
             energy += value;
             covered_pixels += value != 0;
         }
@@ -311,7 +393,7 @@ static bool test_80_column_dot_rasterization()
     emu.render_to(*nine_dot_frame);
     int nine_dot_energy = 0;
     for (int x = 0; x < display::FB_W; ++x)
-        nine_dot_energy += nine_dot_frame->data()[x];
+        nine_dot_energy += test_text_line(*nine_dot_frame)[x];
     if (nine_dot_energy != reference_energy * 3) {
         std::printf("test_partner_gdp_memacc: FAIL 80-column UDG data 1 "
                     "(energy=%d expected=%d)\n",
@@ -326,7 +408,7 @@ static bool test_80_column_dot_rasterization()
     emu.render_to(*udg_132_frame);
     int udg_132_lit = 0;
     for (int x = 0; x < display::FB_W; ++x)
-        udg_132_lit += udg_132_frame->data()[x] != 0u;
+        udg_132_lit += test_text_line(*udg_132_frame)[x] != 0u;
     if (udg_132_lit != 2) {
         std::printf("test_partner_gdp_memacc: FAIL UDG ninth dot leaked "
                     "into 132-column mode (lit=%d)\n", udg_132_lit);
@@ -347,7 +429,7 @@ static bool test_80_column_dot_rasterization()
         int last = -1;
         lit = 0;
         for (int x = 0; x < display::FB_W; ++x) {
-            const int value = rom_frame->data()[x];
+            const int value = test_text_line(*rom_frame)[x];
             energy += value;
             if (value != 0) {
                 first = std::min(first, x);
@@ -391,7 +473,7 @@ static bool test_80_column_dot_rasterization()
     avdc.cursor_last_line = 0u;
     auto cursor_frame = std::make_unique<display>();
     emu.render_to(*cursor_frame);
-    const uint8_t *cursor_pixels = cursor_frame->data();
+    const uint8_t *cursor_pixels = test_text_line(*cursor_frame);
     int first = display::FB_W;
     int last = -1;
     int lit = 0;
@@ -481,7 +563,7 @@ static uint32_t render_udg_dots_24mhz(uint8_t pio_b, uint8_t cell0,
         auto frame = std::make_unique<display>();
         emu.render_to(*frame);
         for (int x = 0; x < display::FB_W; ++x)
-            if (frame->data()[x] != 0u)
+            if (test_text_line(*frame)[x] != 0u)
                 return x;
         return -1;
     };
@@ -497,7 +579,7 @@ static uint32_t render_udg_dots_24mhz(uint8_t pio_b, uint8_t cell0,
     emu.render_to(*frame);
     uint32_t mask = 0u;
     for (int x = 0; x < display::FB_W; ++x) {
-        if (frame->data()[x] == 0u)
+        if (test_text_line(*frame)[x] == 0u)
             continue;
         const int dot = x - origin;
         if (dot < 0 || dot >= 20)
@@ -927,6 +1009,8 @@ static bool test_ultimate_avdc_access_and_ready(bool columns132)
 int main()
 {
     if (!test_sparse_ef_render_signature())
+        return 1;
+    if (!test_text_and_graphics_centered())
         return 1;
     if (!test_gdp_pio_idle_stability())
         return 1;

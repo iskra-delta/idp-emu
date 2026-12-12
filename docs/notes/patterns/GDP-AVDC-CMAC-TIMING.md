@@ -648,7 +648,11 @@ last column look three dots wide, which the real machine does not show.
 The 80-column mode's 720 serialized dots occupy 1080 periods of the common
 24 MHz framebuffer raster, which is why the emulator's framebuffer is 1080
 pixels wide (132 columns take 1056 of them and are centered at x = 12; the
-1024-pixel EF9367 plane is centered at x = 28). Because the resulting 3:2
+1024-pixel EF9367 plane is centered at x = 28). Vertically both are centered in
+the 624-line raster: the BIOS's 26 rows of 11 scan lines (572 doubled lines)
+start at line 26 and the 512-line EF9367 plane at line 56, so the graphics sit
+in the middle of the text area, as `TEST.COM` on the games disk shows on a real
+Partner (IDP-104). Because the resulting 3:2
 ratio is fractional, the
 renderer preserves each dot's pixel coverage instead of rounding each edge to
 an integer. Otherwise identical isolated dots alternate between one and two
