@@ -630,7 +630,7 @@ screen glitches (IDP-110).
 | Attribute | Text | Background |
 | --- | --- | --- |
 | `0xh` | regular green | black |
-| `1xh` | light green, close to white | black |
+| `1xh` | light green | black |
 | `2xh` | black | dark green |
 | `3xh` | black | regular green |
 
@@ -638,10 +638,27 @@ These are the SCB2675's four monochrome intensities (datasheet, table 1): black,
 gray, white and highlight. The cursor has no color of its own: it swaps the text
 and background colors of the character it is on (datasheet, pin CURSOR).
 
-In the emulator black is transparent: GDP graphics show through it. While a
-displayed character, spaces included, has an attribute of `40h` or more in
-monochrome mode, the emulator draws black as dark red and otherwise ignores the
-two top bits. This is a warning, not a model of the glitch. The table is for the
+GDP pixels are regular green, like regular text. Where a lit GDP pixel lies under
+a character, the colors combine as follows (IDP-115):
+
+| Attribute | Background over graphics | Text over graphics |
+| --- | --- | --- |
+| `0xh` | black turns regular green | stays regular green |
+| `1xh` | black turns regular green | stays light green |
+| `2xh` | dark green turns light green | black turns regular green |
+| `3xh` | stays regular green | black turns regular green |
+
+With the intensities as two-bit levels (black 0, dark green 1, regular green 2,
+light green 3) this is one rule: a lit GDP pixel adds level 2 with a logical OR.
+The boot clock shows it: "Iskra Delta" is GDP text over AVDC spaces with
+attribute `20h`, light green letters in a dark green box. Matej Horvat's notes
+describe the same on a real Partner. The emulator applies
+the same rule to blinking text, the cursor and the reverse screen, which have
+not been checked on the real machine.
+
+While a displayed character, spaces included, has an attribute of `40h` or more
+in monochrome mode, the emulator draws black as dark red and otherwise ignores
+the two top bits. This is a warning, not a model of the glitch. The table is for the
 normal screen; with the reverse screen (port `32h` bit 4) the emulator's colors
 have not been checked against the real machine.
 

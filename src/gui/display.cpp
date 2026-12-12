@@ -65,12 +65,12 @@ vec3 decode_index_rgb(int code) {
         (b != 0) ? hi : 0.0);
 }
 
-// The light level of highlighted AVDC text (232 of 255) is drawn close to
-// white, in a light tint of the monitor's own color, so that it stands out
-// from regular text (168) and graphics (144).
+// The light level of highlighted AVDC text (232 of 255) is drawn in a lighter
+// tint of the monitor's own color, so that it stands out from regular text and
+// graphics (168).
 vec3 tint_light_level(vec3 color, float signal) {
     float peak = max(max(phosphor_core.r, phosphor_core.g), max(phosphor_core.b, 0.001));
-    vec3 light = mix(phosphor_core / peak, vec3(1.0), 0.70);
+    vec3 light = mix(phosphor_core / peak, vec3(1.0), 0.40);
     float amount = smoothstep(0.70, 0.88, signal);
     return mix(color, light * max(max(color.r, color.g), color.b), amount);
 }

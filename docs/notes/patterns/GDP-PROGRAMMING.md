@@ -102,7 +102,8 @@ define emulation rules that match ROM behavior.
   low while the request waits for `ALL` to become high and throughout the
   active `MW` cycle. At completion, Partner board glue latches the addressed
   write-bank pixel and returns its active-low sense on port `0x36` bit 7.
-- GDP and AVDC planes are blended additively in the renderer (overlap appears brighter).
+- The renderer combines lit GDP pixels with the AVDC text colors by a logical OR of
+  their two-bit levels; see [Text Attributes](GDP-AVDC-CMAC-TIMING.md#text-attributes).
 - Renderer uses centered GDP plane composition inside full display raster.
 - Remaining work is mostly visual parity/detail tuning rather than basic GDP command-path bring-up.
 
@@ -110,8 +111,8 @@ define emulation rules that match ROM behavior.
 
 - Partner output is composited from separate planes (GDP graphics + AVDC text path).
 - Clearing one plane does not imply clearing the other.
-- Pixel intensity is additive in composition terms; a pixel driven by both AVDC
-  and GDP appears brighter than a pixel driven by only one plane.
+- GDP pixels are regular green. Over AVDC text they do not simply add brightness:
+  they turn a dark green background light green, but leave lit text as it is.
 - The emulator composes both planes in a `1080x624` monitor canvas. This is a
   render-space convention, not a fixed AVDC register geometry. The 80-column
   mode uses 80 characters by 9 dots at 16 MHz (1080 canvas pixels); the
@@ -136,8 +137,8 @@ define emulation rules that match ROM behavior.
 - Confirm GDP bank wiring semantics on real hardware. The emulator now has a
   deterministic page-1 diagnostic proving that `RBNK` selects scanout and
   `WBNK` selects the draw/clear destination under scroll.
-- Confirm additive compositing brightness curve against real monitor photos
-  (current blend is intentionally simple and may need tuning).
+- Check how GDP pixels combine with blinking text, the cursor and the reverse
+  screen on the real machine (the emulator applies the same OR rule).
 - Audit remaining EF command semantics that can affect rotation/magnification edge cases:
   - runtime `CHSZ` changes,
   - `CR2` orientation transitions,

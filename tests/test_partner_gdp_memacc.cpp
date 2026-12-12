@@ -1,6 +1,7 @@
 #include "partner_gdp.hpp"
 #include "gui/display.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
@@ -61,7 +62,15 @@ static bool test_sparse_ef_render_signature()
     uint64_t signature = 1469598103934665603ULL;
     for (size_t index = 0;
          index < (size_t)display::FB_W * (size_t)display::FB_H; ++index) {
-        signature ^= frame.data()[index];
+        const uint8_t level = frame.data()[index];
+        // GDP pixels have the level of regular text (IDP-115).
+        if (level != 0u && level != 168u) {
+            std::printf("test_partner_gdp_memacc: FAIL EF pixel level=%d\n", level);
+            return false;
+        }
+        // The signature covers the positions of the lit pixels; it dates from
+        // when their level was 144.
+        signature ^= level != 0u ? 144u : 0u;
         signature *= 1099511628211ULL;
     }
     // The 1080-pixel raster (IDP-37) places the 1024-pixel EF plane at x = 28
@@ -155,6 +164,8 @@ struct attribute_cell {
     int text = -1;         // level of a lit dot
     int background = -1;   // level of an unlit dot
     bool warning = false;  // the screen background is dark red
+    int graphics = -1;     // level of the screen away from the text
+    int brightest = -1;    // highest level in the picture
 };
 
 static attribute_cell render_attribute_cell(uint8_t attribute, bool graphics,
@@ -183,11 +194,18 @@ static attribute_cell render_attribute_cell(uint8_t attribute, bool graphics,
     avdc.cursor_enabled = false;
     std::memset(avdc.vram, 0x20, sizeof(avdc.vram));
     std::memset(avdc.attr_vram, 0, sizeof(avdc.attr_vram));
-    for (int line = 0; line < 11; ++line)
+    for (int line = 0; line < 11; ++line) {
         avdc.glyph_rom[0x21u][line] = 0xF0u;
+        avdc.glyph_rom[0x22u][line] = 0xFFu;
+    }
     // Row 13, column 40: the middle of the screen, inside the graphics plane.
     avdc.vram[13 * 80 + 40] = 0x21u;
     avdc.attr_vram[13 * 80 + 40] = attribute;
+    // Light text on both sides shares edge pixels with the cell.
+    avdc.vram[13 * 80 + 39] = 0x22u;
+    avdc.attr_vram[13 * 80 + 39] = 0x10u;
+    avdc.vram[13 * 80 + 41] = 0x22u;
+    avdc.attr_vram[13 * 80 + 41] = 0x10u;
     avdc.cursor_enabled = cursor;
     avdc.cursor_blink_on = true;
     avdc.cursor_first_line = 0u;
@@ -207,25 +225,31 @@ static attribute_cell render_attribute_cell(uint8_t attribute, bool graphics,
     // 26. Take a pixel well inside the lit and the unlit half.
     const size_t line = (size_t)(26 + 13 * 22 + 11) * display::FB_W;
     return {frame->data()[line + 540 + 3], frame->data()[line + 540 + 9],
-            frame->background_warning()};
+            frame->background_warning(), frame->data()[line + 200],
+            *std::max_element(frame->data(),
+                              frame->data() + display::FB_W * display::FB_H)};
 }
 
 // IDP-110: the four usable upper attribute nibbles in monochrome mode.
+// IDP-115: a lit GDP pixel under a character adds level 2 of the four levels
+// (black 0, dark 1, regular 2, light 3) with a logical OR.
 static bool test_text_attribute_colors()
 {
     constexpr int DARK = 88;
     constexpr int REGULAR = 168;
     constexpr int LIGHT = 232;
-    constexpr int GRAPHICS = 144;
     struct expectation {
         uint8_t attribute;
         int text;
         int background;
+        int text_over_graphics;
+        int background_over_graphics;
     };
-    for (const expectation want : {expectation{0x00, REGULAR, 0},
-                                   expectation{0x10, LIGHT, 0},
-                                   expectation{0x20, 0, DARK},
-                                   expectation{0x30, 0, REGULAR}}) {
+    for (const expectation want : {
+             expectation{0x00, REGULAR, 0, REGULAR, REGULAR},
+             expectation{0x10, LIGHT, 0, LIGHT, REGULAR},
+             expectation{0x20, 0, DARK, REGULAR, LIGHT},
+             expectation{0x30, 0, REGULAR, REGULAR, REGULAR}}) {
         const attribute_cell cell = render_attribute_cell(want.attribute, false);
         if (cell.text != want.text || cell.background != want.background) {
             std::printf("test_partner_gdp_memacc: FAIL attribute %02Xh: text "
@@ -243,14 +267,29 @@ static bool test_text_attribute_colors()
                         want.background, want.text);
             return false;
         }
-        // Black is transparent: graphics show through black text and through
-        // a black background.
         const attribute_cell over = render_attribute_cell(want.attribute, true);
-        if ((want.text == 0 && over.text != GRAPHICS) ||
-            (want.background == 0 && over.background != GRAPHICS)) {
-            std::printf("test_partner_gdp_memacc: FAIL attribute %02Xh hides the "
-                        "graphics: text %d, background %d\n", want.attribute,
-                        over.text, over.background);
+        const attribute_cell cursor_over =
+            render_attribute_cell(want.attribute, true, 0x64, true);
+        if (over.text != want.text_over_graphics ||
+            over.background != want.background_over_graphics ||
+            cursor_over.text != want.background_over_graphics ||
+            cursor_over.background != want.text_over_graphics) {
+            std::printf("test_partner_gdp_memacc: FAIL attribute %02Xh over "
+                        "graphics: text %d on %d, with the cursor %d on %d\n",
+                        want.attribute, over.text, over.background,
+                        cursor_over.text, cursor_over.background);
+            return false;
+        }
+        // No other level appears anywhere, such as the sum of the two.
+        if (cell.brightest > LIGHT || over.brightest > LIGHT) {
+            std::printf("test_partner_gdp_memacc: FAIL attribute %02Xh: level %d "
+                        "is brighter than light green\n", want.attribute,
+                        std::max(cell.brightest, over.brightest));
+            return false;
+        }
+        if (over.graphics != REGULAR) {
+            std::printf("test_partner_gdp_memacc: FAIL graphics have level %d, "
+                        "not that of regular text\n", over.graphics);
             return false;
         }
     }

@@ -422,6 +422,17 @@ void partner_gdp::render_to(display &disp)
         dy = (fy * display::FB_H) / FULL_H;
     };
 
+    // The four intensities of the monochrome picture are two-bit levels on the
+    // real machine: black 0, dark green 1, regular green 2, light green 3.
+    // They must stay BELOW 240: the flat and color shader paths treat
+    // framebuffer codes >= 240 as RGBI color indices (0xF0..0xFF).  The gaps
+    // keep them visually distinct on every monitor type.
+    constexpr int MONO_BLACK = 0;
+    constexpr int MONO_DARK = 88;
+    constexpr int MONO_STD = 168;
+    constexpr int MONO_HI = 232;
+
+    // Lit GDP pixels are regular green.
     if ((ef9367_.cr1 & 0x04u) == 0u) {
         const uint8_t *ef_page = ef9367_.fb[ef9367_.read_bank & 1u];
         for (int y = 0; y < 512; y++) {
@@ -437,13 +448,46 @@ void partner_gdp::render_to(display &disp)
                     int dx = 0;
                     int dy = 0;
                     map_full_to_disp(fx, fy, dx, dy);
-                    disp.add_pixel(dx, dy, 144);
+                    disp.set_level_pixel(dx, dy, (uint8_t)MONO_STD);
                     ef_on_pixels++;
                     bits &= (uint8_t)(bits - 1u);
                 }
             }
         }
     }
+
+    // Where a lit GDP pixel lies under a character, it adds level 2 to the
+    // level of the text or background with a logical OR: black turns regular
+    // green, dark green turns light green, and regular and light green stay as
+    // they are (IDP-115).
+    std::vector<uint8_t> gdp_plane;
+    if (ef_on_pixels > 0) {
+        gdp_plane.assign(disp.data(), disp.data() + display::FB_W * display::FB_H);
+    }
+    const auto gdp_pixel_lit = [&](int x, int y) {
+        return !gdp_plane.empty() && x >= 0 && x < display::FB_W && y >= 0 &&
+            y < display::FB_H && gdp_plane[(size_t)y * display::FB_W + x] != 0u;
+    };
+    const auto mono_level_over = [&](int level, int x, int y) {
+        if (!gdp_pixel_lit(x, y)) {
+            return level;
+        }
+        return level == MONO_DARK || level == MONO_HI ? MONO_HI : MONO_STD;
+    };
+    // Part of a lit text dot on a background that is not drawn: black, or the
+    // GDP pixel.  Dots that share a pixel add up to the full level, no more.
+    const auto add_mono_text = [&](int level, int x, int y, double coverage) {
+        if (y < 0 || y >= display::FB_H) {
+            return;
+        }
+        const int below = gdp_pixel_lit(x, y) ? MONO_STD : MONO_BLACK;
+        const int part = (int)std::lround(
+            (double)(mono_level_over(level, x, y) - below) * coverage);
+        const int old = disp.data()[(size_t)y * display::FB_W + x];
+        if (part > 0 && old < MONO_HI) {
+            disp.set_level_pixel(x, y, (uint8_t)std::min(old + part, MONO_HI));
+        }
+    };
 
     // 2) AVDC text plane:
     // The BIOS's AVDC text is 26 rows of 11 scan lines, shown doubled
@@ -726,24 +770,13 @@ void partner_gdp::render_to(display &disp)
             // In monochrome mode the four usable upper nibbles are (IDP-110):
             //   0x0X green on black         0x1X light green on black
             //   0x2X black on dark green    0x3X black on green
-            constexpr int MONO_BLACK = 0;
-            // Two mono text levels. MONO_HI must stay BELOW 240: the flat/color
-            // shader paths treat framebuffer codes >=240 as RGBI colour indices
-            // (0xF0..0xFF), so a highlight/inverse level of 248 was decoded as
-            // colour index 8 = black, making highlight text and the highlighted
-            // inverse block vanish. Keeping a clear gap also keeps the four
-            // attribute states (normal / highlight / inverse / inverse+highlight)
-            // visually distinct across green, orange, LCD and flat.
-            constexpr int MONO_STD = 168;
-            constexpr int MONO_HI = 232;
-            constexpr int MONO_BG = 88;
             int fg_base = attr_highlight ? MONO_HI : MONO_STD;
-            int bg_base = text_b4 ? MONO_BG : MONO_BLACK;
+            int bg_base = text_b4 ? MONO_DARK : MONO_BLACK;
             if (attr_reverse_mono) {
                 if (!text_color_mode && !text_b4) {
                     // Reverse is one step darker than the text it inverts.
                     fg_base = MONO_BLACK;
-                    bg_base = attr_highlight ? MONO_STD : MONO_BG;
+                    bg_base = attr_highlight ? MONO_STD : MONO_DARK;
                 } else {
                     std::swap(fg_base, bg_base);
                 }
@@ -867,12 +900,6 @@ void partner_gdp::render_to(display &disp)
                 map_avdc_x_span_to_disp(fx, dx0, dx1);
                 const int draw_fg = line_fg;
                 const bool opaque_cell = line_bg > 0;
-                // Black text on a green background is transparent: it leaves
-                // the GDP graphics drawn before the text plane visible.
-                if (!indexed_text_output && !text_color_mode && glyph_on &&
-                    draw_fg <= 0) {
-                    continue;
-                }
                 for (int ydup = 0; ydup < AVDC_CELL_Y_SCALE; ydup++) {
                     const int fy = avdc_y_off + row * avdc_char_h + (ly * AVDC_CELL_Y_SCALE) + ydup;
                     int dy = 0;
@@ -890,13 +917,8 @@ void partner_gdp::render_to(display &disp)
                         draw_fg > 0) {
                         for_each_avdc_x_coverage(fx,
                             [&](int covered_x, double coverage) {
-                                const int level = (int)std::lround(
-                                    (double)draw_fg * coverage);
-                                if (level > 0) {
-                                    disp.add_pixel(covered_x, dy,
-                                        (uint8_t)std::min(level, 255));
-                                    avdc_pixels++;
-                                }
+                                add_mono_text(draw_fg, covered_x, dy, coverage);
+                                avdc_pixels++;
                             });
                         continue;
                     }
@@ -908,17 +930,9 @@ void partner_gdp::render_to(display &disp)
                             } else if (bg_idx != 0u) {
                                 disp.set_index_pixel(dx, dy, bg_idx);
                             }
-                        } else {
-                            const int inten = glyph_on ? draw_fg : line_bg;
-                            if (opaque_cell) {
-                                disp.set_level_pixel(dx, dy, (uint8_t)std::clamp(inten, 0, 255));
-                            } else if (glyph_on) {
-                                if (draw_fg <= 0) {
-                                    disp.set_level_pixel(dx, dy, 0);
-                                } else {
-                                    disp.add_pixel(dx, dy, (uint8_t)draw_fg);
-                                }
-                            }
+                        } else if (opaque_cell) {
+                            disp.set_level_pixel(dx, dy, (uint8_t)mono_level_over(
+                                glyph_on ? draw_fg : line_bg, dx, dy));
                             if (glyph_on) {
                                 avdc_pixels++;
                             }
@@ -952,12 +966,8 @@ void partner_gdp::render_to(display &disp)
                     const int dy = fy;
                     for_each_avdc_x_coverage(fx,
                         [&](int covered_x, double coverage) {
-                            const int level = (int)std::lround(144.0 * coverage);
-                            if (level > 0) {
-                                disp.add_pixel(covered_x, dy,
-                                    (uint8_t)std::min(level, 255));
-                                avdc_pixels++;
-                            }
+                            add_mono_text(MONO_STD, covered_x, dy, coverage);
+                            avdc_pixels++;
                         });
                 }
             }
