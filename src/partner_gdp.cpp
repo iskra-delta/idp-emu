@@ -683,6 +683,9 @@ void partner_gdp::render_to(display &disp)
         avdc_previous_serial_dot[state_index] =
             base[(size_t)(dot_count - 1)] ? 1u : 0u;
     };
+    // The cell under a visible monochrome cursor; set before the text is drawn.
+    int mono_cursor_col = -1;
+    int mono_cursor_row = -1;
     const auto draw_avdc_cell = [&](int col, int row, uint16_t off) {
         const uint8_t row_double_mode =
             (row >= 0 && row < (int)chosen_row_double_modes.size())
@@ -717,9 +720,12 @@ void partner_gdp::render_to(display &disp)
         } else {
             // Partner mono attribute logic:
             // base colors: black, green, bright green
-            // b4: highlight -> fore=bright green
-            // b5: reverse -> swap fore/back
-            // b0: blink -> toggle green<->bright green over time, keep black unchanged
+            // b4: highlight -> fore=light green
+            // b5: reverse -> black text on green
+            // b0: blink -> toggle green<->light green over time, keep black unchanged
+            // In monochrome mode the four usable upper nibbles are (IDP-110):
+            //   0x0X green on black         0x1X light green on black
+            //   0x2X black on dark green    0x3X black on green
             constexpr int MONO_BLACK = 0;
             // Two mono text levels. MONO_HI must stay BELOW 240: the flat/color
             // shader paths treat framebuffer codes >=240 as RGBI colour indices
@@ -734,7 +740,13 @@ void partner_gdp::render_to(display &disp)
             int fg_base = attr_highlight ? MONO_HI : MONO_STD;
             int bg_base = text_b4 ? MONO_BG : MONO_BLACK;
             if (attr_reverse_mono) {
-                std::swap(fg_base, bg_base);
+                if (!text_color_mode && !text_b4) {
+                    // Reverse is one step darker than the text it inverts.
+                    fg_base = MONO_BLACK;
+                    bg_base = attr_highlight ? MONO_STD : MONO_BG;
+                } else {
+                    std::swap(fg_base, bg_base);
+                }
             }
             if (attr_blink) {
                 const int blink_green = avdc_text_blink_on ? MONO_HI : MONO_STD;
@@ -748,12 +760,14 @@ void partner_gdp::render_to(display &disp)
             mono_fg = fg_base;
             mono_bg = bg_base;
         }
+        const bool mono_cursor_cell =
+            col == mono_cursor_col && row == mono_cursor_row;
         const bool has_visible_bg = indexed_text_output ? (bg_idx != 0u) : (mono_bg > 0);
         /* A blank cell can be skipped only without dot stretch: with it, a
            dot lit at the end of the previous cell carries into this one. */
         if (!avdc_.gfx_enabled && ch <= 0x20u && !attr_underline &&
             !attr_special && !attr_reverse_mono && !has_visible_bg &&
-            !text_dot_stretch) {
+            !text_dot_stretch && !mono_cursor_cell) {
             return;
         }
         for (int ly = 0; ly < avdc_char_h_logical; ly++) {
@@ -826,6 +840,15 @@ void partner_gdp::render_to(display &disp)
                               row, ly);
             const bool underline_row = attr_underline &&
                 (avdc_output_line_address(scan) == avdc_underline_scan);
+            // In monochrome mode the cursor has no color of its own: it
+            // reverses the foreground and background intensities of the
+            // character (SCB2675 datasheet, pin CURSOR).
+            const int output_scan = avdc_output_line_address(scan);
+            const bool cursor_line = mono_cursor_cell &&
+                output_scan >= avdc_cursor_scan0 &&
+                output_scan <= avdc_cursor_scan1;
+            const int line_fg = cursor_line ? mono_bg : mono_fg;
+            const int line_bg = cursor_line ? mono_fg : mono_bg;
             for (int px = 0; px < draw_char_w; px++) {
                 const int dot_x = row_double_width ? (px >> 1) : px;
                 bool glyph_on = false;
@@ -842,8 +865,14 @@ void partner_gdp::render_to(display &disp)
                 int dx0 = 0;
                 int dx1 = 0;
                 map_avdc_x_span_to_disp(fx, dx0, dx1);
-                const int draw_fg = mono_fg;
-                const bool opaque_cell = mono_bg > 0;
+                const int draw_fg = line_fg;
+                const bool opaque_cell = line_bg > 0;
+                // Black text on a green background is transparent: it leaves
+                // the GDP graphics drawn before the text plane visible.
+                if (!indexed_text_output && !text_color_mode && glyph_on &&
+                    draw_fg <= 0) {
+                    continue;
+                }
                 for (int ydup = 0; ydup < AVDC_CELL_Y_SCALE; ydup++) {
                     const int fy = avdc_y_off + row * avdc_char_h + (ly * AVDC_CELL_Y_SCALE) + ydup;
                     int dy = 0;
@@ -880,7 +909,7 @@ void partner_gdp::render_to(display &disp)
                                 disp.set_index_pixel(dx, dy, bg_idx);
                             }
                         } else {
-                            const int inten = glyph_on ? draw_fg : mono_bg;
+                            const int inten = glyph_on ? draw_fg : line_bg;
                             if (opaque_cell) {
                                 disp.set_level_pixel(dx, dy, (uint8_t)std::clamp(inten, 0, 255));
                             } else if (glyph_on) {
@@ -934,10 +963,8 @@ void partner_gdp::render_to(display &disp)
             }
         }
     };
-    const auto draw_avdc_cursor = [&](int col, int row) {
-        if (!avdc_.cursor_enabled || !avdc_cursor_blink_on) {
-            return;
-        }
+    // Color mode only. In monochrome mode draw_avdc_cell draws the cursor.
+    const auto draw_avdc_color_cursor = [&](int col, int row) {
         const uint8_t row_double_mode =
             (row >= 0 && row < (int)chosen_row_double_modes.size())
                 ? (uint8_t)(chosen_row_double_modes[(size_t)row] & 0x03u)
@@ -964,21 +991,14 @@ void partner_gdp::render_to(display &disp)
                     const int fy = avdc_y_off + row * avdc_char_h + (ly * AVDC_CELL_Y_SCALE) + ydup;
                     const int dy = fy;
                     for (int dx = dx0; dx < dx1; dx++) {
-                        if (indexed_text_output) {
-                            if (text_cursor_mode) {
-                                /* CMODE=1 requests the SCB2675 white cursor. */
-                                disp.set_index_pixel(dx, dy, 0x0F);
-                            } else {
-                                /* CMODE=0 logically inverts RGB cursor data. */
-                                const uint8_t old = disp.data()[dx + dy * display::FB_W];
-                                const uint8_t rgb = (old >= 0xF0u) ? (old & 0x0Fu) : 0u;
-                                disp.set_index_pixel(dx, dy, (uint8_t)(rgb ^ 0x0Fu));
-                            }
+                        if (text_cursor_mode) {
+                            /* CMODE=1 requests the SCB2675 white cursor. */
+                            disp.set_index_pixel(dx, dy, 0x0F);
                         } else {
-                            /* In monochrome mode CMODE is ignored; cursor is
-                               reverse video, not an additive bright block. */
+                            /* CMODE=0 logically inverts RGB cursor data. */
                             const uint8_t old = disp.data()[dx + dy * display::FB_W];
-                            disp.set_level_pixel(dx, dy, old ? 0u : 242u);
+                            const uint8_t rgb = (old >= 0xF0u) ? (old & 0x0Fu) : 0u;
+                            disp.set_index_pixel(dx, dy, (uint8_t)(rgb ^ 0x0Fu));
                         }
                     }
                 }
@@ -1090,7 +1110,27 @@ void partner_gdp::render_to(display &disp)
         }
     }
 
-    const bool avdc_has_visible_text = (avdc_visible_nonspace > 0);
+    // Attributes of the displayed characters.  In monochrome mode only the
+    // upper nibbles 0 to 3 are usable; any other makes the whole screen glitch
+    // on the real machine, which shows here as a dark red background
+    // (IDP-110).  The two top bits are otherwise ignored.  In color mode they
+    // select the background color.
+    uint8_t displayed_attributes = 0;
+    for (int row = 0; row < avdc_rows; row++) {
+        // A double-width row shows every second character.
+        const int step = (chosen_row_double_modes[(size_t)row] & 0x03u) != 0u ? 2 : 1;
+        for (int col = 0; col < avdc_cols; col += step) {
+            displayed_attributes |=
+                avdc_.attr_vram[avdc_char_addr(chosen_line_bases, row, col)];
+        }
+    }
+    if (!text_color_mode && (displayed_attributes & 0xC0u) != 0u) {
+        disp.set_background_warning(true);
+    }
+
+    // Spaces are visible too when they have an attribute, such as a background.
+    const bool avdc_has_visible_text =
+        (avdc_visible_nonspace > 0) || (displayed_attributes != 0u);
     const bool use_serial_fallback =
         serial_boot_text_available && (avdc_visible_nonspace < avdc_cols);
 
@@ -1162,6 +1202,24 @@ void partner_gdp::render_to(display &disp)
             }
         }
     } else {
+        int cursor_col = -1;
+        int cursor_row = -1;
+        if (avdc_.cursor_enabled && avdc_cursor_blink_on) {
+            const uint16_t cursor_addr = (uint16_t)(avdc_.cursor_addr & 0x3FFFu);
+            for (int row = 0; row < avdc_rows && cursor_row < 0; row++) {
+                for (int col = 0; col < avdc_cols; col++) {
+                    if (avdc_char_addr(chosen_line_bases, row, col) == cursor_addr) {
+                        cursor_col = col;
+                        cursor_row = row;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!indexed_text_output) {
+            mono_cursor_col = cursor_col;
+            mono_cursor_row = cursor_row;
+        }
         if (avdc_has_visible_text) {
             for (int row = 0; row < avdc_rows; row++) {
                 for (int col = 0; col < avdc_cols; col++) {
@@ -1169,18 +1227,13 @@ void partner_gdp::render_to(display &disp)
                     draw_avdc_cell(col, row, off);
                 }
             }
+        } else if (mono_cursor_row >= 0) {
+            // Nothing but the cursor on the screen.
+            draw_avdc_cell(mono_cursor_col, mono_cursor_row,
+                avdc_char_addr(chosen_line_bases, mono_cursor_row, mono_cursor_col));
         }
-        const uint16_t cursor_addr = (uint16_t)(avdc_.cursor_addr & 0x3FFFu);
-        bool cursor_drawn = false;
-        for (int row = 0; row < avdc_rows && !cursor_drawn; row++) {
-            for (int col = 0; col < avdc_cols; col++) {
-                if (avdc_char_addr(chosen_line_bases, row, col) == cursor_addr) {
-                    draw_avdc_cursor(col, row);
-                    cursor_drawn = true;
-                    break;
-                }
-            }
-        }
+        if (indexed_text_output && cursor_row >= 0)
+            draw_avdc_color_cursor(cursor_col, cursor_row);
     }
 
     (void)ef_on_pixels;

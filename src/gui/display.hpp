@@ -85,6 +85,10 @@ public:
     void set_text_palette_rgb(float fg_r, float fg_g, float fg_b,
                               float bg_r, float bg_g, float bg_b,
                               bool reverse_video, bool force_background);
+    // Draw the black parts of the picture dark red: the guest displays text
+    // attributes that glitch on the real machine. clear() turns it off.
+    void set_background_warning(bool on) { background_warning_ = on; }
+    bool background_warning() const { return background_warning_; }
 
 private:
     // Keep the full-resolution buffers off the stack. Together they occupy
@@ -116,6 +120,7 @@ private:
     float text_bg_b_ = 0.00f;
     bool text_reverse_video_ = false;
     bool text_force_background_ = false;
+    bool background_warning_ = false;
     int content_w_ = FB_W;
     int content_h_ = FB_H;
     int content_x_ = 0;

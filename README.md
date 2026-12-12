@@ -164,6 +164,16 @@ monitor effects, saved as PNG. The dialog suggests a time-stamped name in a
 `screenshots` folder in the folder the emulator was started from; Cancel
 discards the picture.
 
+### Dark red screen background
+
+On the Partner G, a dark red background instead of black means that the running
+program displays characters with invalid text attributes. Only attributes with
+an upper hex digit of 0 to 3 are usable; any other makes the whole screen glitch
+on the real machine, although everything else looks fine in the emulator. The
+background turns black again when no displayed character, including spaces, has
+such an attribute. See
+[Text attributes](docs/notes/patterns/GDP-AVDC-CMAC-TIMING.md#text-attributes).
+
 ### Covox audio and recordings
 
 The emulator can attach a real-time 8-bit Covox DAC to either free port of the

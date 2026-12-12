@@ -664,6 +664,11 @@ idp_mcp_server::captured_screen idp_mcp_server::capture_screen(
             const int sx = source_x + x / scale;
             const uint8_t code = source[sy * display::FB_W + sx];
             uint8_t r = code, g = code, b = code;
+            if (code == 0 && framebuffer_.background_warning()) {
+                // Invalid text attributes are displayed: black is dark red.
+                r = 87;
+                b = 5;
+            }
             if (code >= 0xF0) {
                 const uint8_t index = code & 0x0F;
                 const uint8_t high = (index & 8) ? 255 : 184;

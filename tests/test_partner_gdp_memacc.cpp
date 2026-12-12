@@ -149,6 +149,114 @@ static bool test_text_and_graphics_centered()
     return true;
 }
 
+// One character cell in the BIOS's 80-column monochrome mode, with its left
+// half of dots lit, over a graphics plane that is empty or completely lit.
+struct attribute_cell {
+    int text = -1;         // level of a lit dot
+    int background = -1;   // level of an unlit dot
+    bool warning = false;  // the screen background is dark red
+};
+
+static attribute_cell render_attribute_cell(uint8_t attribute, bool graphics,
+                                            uint8_t pio_b = 0x64,
+                                            bool cursor = false)
+{
+    // The emulator embeds its RAM: keep it off Windows' 1 MiB stack.
+    const auto machine = std::make_unique<partner_gdp_test_shim>();
+    partner_gdp_test_shim &emu = *machine;
+    emu.reset();
+    emu.write_port(0x33, 0x07);
+    emu.write_port(0x33, 0x0F);
+    emu.write_port(0x32, pio_b);
+
+    scn2674_t &avdc = emu.mutable_avdc();
+    avdc.rows_per_screen = 26u;
+    avdc.chars_per_row = 80u;
+    avdc.scanlines_per_char_row = 11u;
+    avdc.scanlines_per_field_row = 11u;
+    avdc.start1_addr = 0u;
+    avdc.display_buffer_first_addr = 0u;
+    avdc.display_buffer_last_addr = 0x3FFFu;
+    avdc.use_row_table = false;
+    avdc.gfx_enabled = false;
+    avdc.interlace_enabled = false;
+    avdc.cursor_enabled = false;
+    std::memset(avdc.vram, 0x20, sizeof(avdc.vram));
+    std::memset(avdc.attr_vram, 0, sizeof(avdc.attr_vram));
+    for (int line = 0; line < 11; ++line)
+        avdc.glyph_rom[0x21u][line] = 0xF0u;
+    // Row 13, column 40: the middle of the screen, inside the graphics plane.
+    avdc.vram[13 * 80 + 40] = 0x21u;
+    avdc.attr_vram[13 * 80 + 40] = attribute;
+    avdc.cursor_enabled = cursor;
+    avdc.cursor_blink_on = true;
+    avdc.cursor_first_line = 0u;
+    avdc.cursor_last_line = 10u;
+    avdc.cursor_addr = 13 * 80 + 40;
+
+    ef9367_t &ef = emu.mutable_ef9367();
+    ef.cr1 = 0u;
+    ef.read_bank = 0u;
+    ef.mode_512_lines = true;
+    ef.scroll_offset = 0;
+    std::memset(ef.fb[0], graphics ? 0xFF : 0x00, sizeof(ef.fb[0]));
+
+    auto frame = std::make_unique<display>();
+    emu.render_to(*frame);
+    // A cell is 13.5 pixels wide and 22 lines high; the text starts at line
+    // 26. Take a pixel well inside the lit and the unlit half.
+    const size_t line = (size_t)(26 + 13 * 22 + 11) * display::FB_W;
+    return {frame->data()[line + 540 + 3], frame->data()[line + 540 + 9],
+            frame->background_warning()};
+}
+
+// IDP-110: the four usable upper attribute nibbles in monochrome mode.
+static bool test_text_attribute_colors()
+{
+    constexpr int DARK = 88;
+    constexpr int REGULAR = 168;
+    constexpr int LIGHT = 232;
+    constexpr int GRAPHICS = 144;
+    struct expectation {
+        uint8_t attribute;
+        int text;
+        int background;
+    };
+    for (const expectation want : {expectation{0x00, REGULAR, 0},
+                                   expectation{0x10, LIGHT, 0},
+                                   expectation{0x20, 0, DARK},
+                                   expectation{0x30, 0, REGULAR}}) {
+        const attribute_cell cell = render_attribute_cell(want.attribute, false);
+        if (cell.text != want.text || cell.background != want.background) {
+            std::printf("test_partner_gdp_memacc: FAIL attribute %02Xh: text "
+                        "%d on %d, expected %d on %d\n", want.attribute,
+                        cell.text, cell.background, want.text, want.background);
+            return false;
+        }
+        // The cursor has no color of its own: it swaps these two.
+        const attribute_cell cursor =
+            render_attribute_cell(want.attribute, false, 0x64, true);
+        if (cursor.text != want.background || cursor.background != want.text) {
+            std::printf("test_partner_gdp_memacc: FAIL cursor on attribute "
+                        "%02Xh: text %d on %d, expected %d on %d\n",
+                        want.attribute, cursor.text, cursor.background,
+                        want.background, want.text);
+            return false;
+        }
+        // Black is transparent: graphics show through black text and through
+        // a black background.
+        const attribute_cell over = render_attribute_cell(want.attribute, true);
+        if ((want.text == 0 && over.text != GRAPHICS) ||
+            (want.background == 0 && over.background != GRAPHICS)) {
+            std::printf("test_partner_gdp_memacc: FAIL attribute %02Xh hides the "
+                        "graphics: text %d, background %d\n", want.attribute,
+                        over.text, over.background);
+            return false;
+        }
+    }
+    return true;
+}
+
 static void configure_test_text_raster(partner_gdp_test_shim &emu)
 {
     // PIO B: mode 0 outputs, monochrome, 8 dots/character at 16 MHz.
@@ -175,6 +283,78 @@ static void configure_test_text_raster(partner_gdp_test_shim &emu)
 static const uint8_t *test_text_line(const display &frame)
 {
     return frame.data() + (size_t)((display::FB_H - 2) / 2) * display::FB_W;
+}
+
+// IDP-110: in monochrome mode a displayed attribute with an upper nibble of 4
+// to F turns the black background of the whole screen dark red.
+static bool test_invalid_text_attributes_warn()
+{
+    for (int attribute = 0; attribute <= 0xFF; ++attribute) {
+        const attribute_cell cell =
+            render_attribute_cell((uint8_t)attribute, false);
+        if (cell.warning != (attribute >= 0x40)) {
+            std::printf("test_partner_gdp_memacc: FAIL attribute %02Xh: red "
+                        "background %s\n", attribute, cell.warning ? "on" : "off");
+            return false;
+        }
+        // The two top bits do not change the character itself.
+        const attribute_cell valid =
+            render_attribute_cell((uint8_t)(attribute & 0x3F), false);
+        if (cell.text != valid.text || cell.background != valid.background) {
+            std::printf("test_partner_gdp_memacc: FAIL attribute %02Xh is not "
+                        "drawn as %02Xh\n", attribute, attribute & 0x3F);
+            return false;
+        }
+        // Port 32h bit 2 off: color mode, where these bits are colors.
+        if (render_attribute_cell((uint8_t)attribute, false, 0x60).warning) {
+            std::printf("test_partner_gdp_memacc: FAIL attribute %02Xh: red "
+                        "background in color mode\n", attribute);
+            return false;
+        }
+    }
+
+    const auto machine = std::make_unique<partner_gdp_test_shim>();
+    partner_gdp_test_shim &emu = *machine;
+    emu.reset();
+    configure_test_text_raster(emu);
+    scn2674_t &avdc = emu.mutable_avdc();
+    avdc.chars_per_row = 80u;
+    std::memset(avdc.vram, 0x20, sizeof(avdc.vram));
+    std::memset(avdc.attr_vram, 0, sizeof(avdc.attr_vram));
+    const auto picture = std::make_unique<display>();
+    display &frame = *picture;
+    const auto warns = [&]() {
+        emu.render_to(frame);
+        return frame.background_warning();
+    };
+    // Only the first 80 characters are displayed.
+    avdc.attr_vram[80] = 0x40u;
+    avdc.attr_vram[0x2000] = 0xF0u;
+    if (warns()) {
+        std::puts("test_partner_gdp_memacc: FAIL an attribute that is not "
+                  "displayed turned the background red");
+        return false;
+    }
+    avdc.attr_vram[79] = 0x40u;   // a space
+    if (!warns()) {
+        std::puts("test_partner_gdp_memacc: FAIL a space with an invalid "
+                  "attribute did not turn the background red");
+        return false;
+    }
+    // A screen of spaces still shows their background.
+    avdc.attr_vram[79] = 0x30u;
+    if (warns() || frame_pixels(frame) == 0u) {
+        std::puts("test_partner_gdp_memacc: FAIL the green background of a "
+                  "space is missing");
+        return false;
+    }
+    avdc.attr_vram[79] = 0x00u;
+    if (warns()) {
+        std::puts("test_partner_gdp_memacc: FAIL the background stayed red "
+                  "after the attribute was corrected");
+        return false;
+    }
+    return true;
 }
 
 static size_t render_test_frame(partner_gdp_test_shim &emu)
@@ -1011,6 +1191,10 @@ int main()
     if (!test_sparse_ef_render_signature())
         return 1;
     if (!test_text_and_graphics_centered())
+        return 1;
+    if (!test_text_attribute_colors())
+        return 1;
+    if (!test_invalid_text_attributes_warn())
         return 1;
     if (!test_gdp_pio_idle_stability())
         return 1;

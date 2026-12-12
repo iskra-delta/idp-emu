@@ -607,6 +607,44 @@ and the scan-line/field boundary for display enable. Other initialization
 fields currently decode on write; tests should not rely on deliberately late,
 out-of-spec writes being delayed exactly like physical propagation.
 
+## Text Attributes
+
+Each displayed character has an attribute byte, written through port `35h`
+(Partner user manual, Appendix D):
+
+| Bit | Monochrome / color |
+| ---: | --- |
+| 0 | blink |
+| 1 | underline |
+| 2 | special character (user-defined, see below) |
+| 3 | protect |
+| 4 | highlight / red foreground |
+| 5 | reverse video / green background |
+| 6 | general purpose 2 / blue background |
+| 7 | general purpose 1 / red background |
+
+Port `32h` bit 2 selects monochrome or color; the BIOS uses monochrome. There
+only four upper nibbles are usable on the real machine. With any other the whole
+screen glitches (IDP-110).
+
+| Attribute | Text | Background |
+| --- | --- | --- |
+| `0xh` | regular green | black |
+| `1xh` | light green, close to white | black |
+| `2xh` | black | dark green |
+| `3xh` | black | regular green |
+
+These are the SCB2675's four monochrome intensities (datasheet, table 1): black,
+gray, white and highlight. The cursor has no color of its own: it swaps the text
+and background colors of the character it is on (datasheet, pin CURSOR).
+
+In the emulator black is transparent: GDP graphics show through it. While a
+displayed character, spaces included, has an attribute of `40h` or more in
+monochrome mode, the emulator draws black as dark red and otherwise ignores the
+two top bits. This is a warning, not a model of the glitch. The table is for the
+normal screen; with the reverse screen (port `32h` bit 4) the emulator's colors
+have not been checked against the real machine.
+
 ## Character Generator, UDG RAM, and Dot Stretch
 
 The AVDC produces character addresses and line addresses; the SCB2675 CMAC
