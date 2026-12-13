@@ -2,6 +2,8 @@
 
 BUILD_DIR := tests/dump/build
 BIN_DIR := bin
+# VS Code (F5) build directory, see .vscode/tasks.json.
+IDE_BUILD_DIR := build
 
 all: build
 
@@ -16,7 +18,7 @@ build: configure
 stage: build
 
 clean:
-	rm -rf $(BUILD_DIR) $(BIN_DIR)
+	rm -rf $(BUILD_DIR) $(BIN_DIR) $(IDE_BUILD_DIR)
 
 test: build
 	cd $(BUILD_DIR) && ctest --output-on-failure

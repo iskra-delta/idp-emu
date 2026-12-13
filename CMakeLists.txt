@@ -44,6 +44,11 @@ endif()
 
 set(IDP_VERSION "${IDP_VERSION}" CACHE STRING
     "Release version embedded in packages")
+# Release builds get their libraries from vcpkg (-DCMAKE_TOOLCHAIN_FILE=...
+# vcpkg.cmake). Its manifest lives in scripts/cmake/ rather than next to this
+# file; the toolchain reads VCPKG_MANIFEST_DIR when project() loads it.
+set(VCPKG_MANIFEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/scripts/cmake" CACHE PATH
+    "Directory containing the vcpkg.json manifest")
 project(idp-emu VERSION ${IDP_VERSION} LANGUAGES C CXX)
 file(WRITE "${CMAKE_BINARY_DIR}/idp-version.txt" "${PROJECT_VERSION}\n")
 if(idp_tag_version)
@@ -246,8 +251,8 @@ if(WIN32)
     link_libraries(GLEW::GLEW ws2_32)
 endif()
 
-# --- Source packages (third_party/, see cmake/IdpPackages.cmake) ---
-include(cmake/IdpPackages.cmake)
+# --- Source packages (third_party/, see scripts/cmake/IdpPackages.cmake) ---
+include(scripts/cmake/IdpPackages.cmake)
 
 # Dear ImGui's docking branch provides the multi-viewport support.
 idp_fetch_package(imgui https://github.com/ocornut/imgui.git
