@@ -3,7 +3,11 @@
 Research date: 2026-06-19  
 Scope: full PartOS tree (`partos/`) and Iskra Delta Partner emulator (`src/`, `lib/chipsex/`, tests, disk tooling)
 
-This document records what was found while investigating why PartOS does not boot end-to-end under the default VS Code configuration (**PartOS GDP Floppy**: `partos/bin/partos.rom` + `disks/fdd-dos.img`).
+> PartOS and its tools, including `mkdosdisk.py`, have since moved to the
+> [iskra-delta/partos](https://github.com/iskra-delta/partos) repository.
+> The `partos/` and `tools/` paths below describe the tree at research time.
+
+This document records what was found while investigating why PartOS does not boot end-to-end under the default VS Code configuration (**PartOS GDP Floppy**: `partos/bin/partos.rom` + `assets/disks/fdd-dos.img`).
 
 ---
 
@@ -50,7 +54,7 @@ sequenceDiagram
 | ROM stage-0 bootstrap + ZX0 inflate | OK | `partos.bin/partos.rom` builds; banner tests pass |
 | Model detect, NVRAM repair, setup menu | OK | `test_partos_boot_banner`, `test_partos_bios_menu_*` |
 | FDC sector read + DMA into RAM | OK | `idp-bootload-probe` (fd + hd paths) |
-| Boot record signature check (`0x55AA`) | OK | `disks/fdd-dos.img` sector 0 valid |
+| Boot record signature check (`0x55AA`) | OK | `assets/disks/fdd-dos.img` sector 0 valid |
 | Kernel init when direct-loaded at link base | OK | `idp-kernel-probe` phase 1 |
 | Device enumeration from NVRAM | OK | probe lists `ctc,ttyS*,pio*,rtc,nvram,fd0..fd2` |
 | FDC recal/read from kernel driver | OK | probe: `fd_open=1 recal=1 wait_int=1 got_int=1` |
@@ -64,7 +68,7 @@ sequenceDiagram
 
 ### 1. OS staging area on disk is empty
 
-`tools/mkdosdisk.py` intentionally zero-fills sectors 1..32 (8 KiB reserved for the OS). `disks/fdd-dos.img` has a valid BPB and `0xAA55` signature, but **0 nonzero bytes** in the staging region.
+`tools/mkdosdisk.py` intentionally zero-fills sectors 1..32 (8 KiB reserved for the OS). `assets/disks/fdd-dos.img` has a valid BPB and `0xAA55` signature, but **0 nonzero bytes** in the staging region.
 
 After the ROM loads sectors 1..32 into `0xE000..0xFFFF`, that RAM is all `0x00` (Z80 `NOP`).
 

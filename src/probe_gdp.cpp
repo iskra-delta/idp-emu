@@ -30,11 +30,11 @@ int main() {
     const char *floppy_path = std::getenv("IDP_FLOPPY");
     const bool use_hdd = (hdd_path && hdd_path[0]);
     const bool use_floppy = (floppy_path && floppy_path[0]);
-    emu.load_rom("roms/partner_gdp.rom");
+    emu.load_rom("assets/roms/partner_gdp.rom");
     if (use_floppy) {
         emu.load_disk(0, floppy_path);
     } else if (!use_hdd) {
-        emu.load_disk(0, "disks/fdd-partner-g.img");
+        emu.load_disk(0, "assets/disks/fdd-partner-g.img");
     }
     if (use_hdd) {
         emu.load_hdd(hdd_path);

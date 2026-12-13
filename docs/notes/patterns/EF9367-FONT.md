@@ -1,6 +1,6 @@
 # Thomson EF9367 Font Charset
 
-This document explains the 480-byte font file (see: `roms/charset_ef9365.rom`) for the Thomson EF9367 chip. It has 96 ASCII characters, each a 5x7 pixel bitmap.
+This document explains the 480-byte built-in font of the Thomson EF9367 chip (the emulator embeds it in `lib/chipsex/thomson/ef9367_font.hpp`). It has 96 ASCII characters, each a 5x7 pixel bitmap.
 
 ## File Format
 
@@ -87,9 +87,9 @@ for char_idx in range(0, len(data), bytes_per_char):
 
 ## The Font
 
-![EF9365 font grid](ef9365_font_grid.png)
+![EF9365 font grid](../../img/bitmaps/ef9365_font_grid.png)
 
 ## Notes
 
-- Use font_viewer.py in the `tools/` directory to see all letters.
+- The grid above shows all letters.
 - Character 0 is space, 33 is A, 65 is a.

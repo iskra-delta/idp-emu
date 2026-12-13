@@ -4,16 +4,16 @@ Runtime layout:
   ./         Partner CMOS seed (partner_cmos.bin)
   bin/       Native executables
   shared/    Bundled non-system runtime libraries
-  roms/      Original Partner CRT and GDP ROM images
-  disks/     Partner P and Partner G system HDD images (copied per user on first use)
   assets/    Fonts, UI assets, and icons (including partner.ico and mcp.ico)
+    roms/    Original Partner CRT and GDP ROM images
+    disks/   Partner P and Partner G system HDD images (copied per user on first use)
   docs/      Command-line and hardware documentation
 
 Windows layout:
   ./         partner.exe, idp-mcp.exe, partnerp.bat, partnerg.bat, and CMOS seed
-  roms/      Original Partner CRT and GDP ROM images
-  disks/     Partner P and Partner G system HDD images (copied per user on first use)
   assets/    Fonts, UI assets, and icons (including partner.ico and mcp.ico)
+    roms/    Original Partner CRT and GDP ROM images
+    disks/   Partner P and Partner G system HDD images (copied per user on first use)
   docs/      Command-line and hardware documentation
 
 Package version: @PROJECT_VERSION@

@@ -41,9 +41,9 @@ bool check(bool condition, const char *message)
 int main()
 {
     partner_gdp emu("");
-    emu.load_rom(std::string(IDP_SOURCE_ROOT) + "/roms/partner_gdp.rom");
+    emu.load_rom(std::string(IDP_SOURCE_ROOT) + "/assets/roms/partner_gdp.rom");
     emu.load_disk(0,
-        std::string(IDP_SOURCE_ROOT) + "/disks/fdd-partner-g.img");
+        std::string(IDP_SOURCE_ROOT) + "/assets/disks/fdd-partner-g.img");
     if (!check(emu.is_rom_enabled(),
                "could not load the real Partner GDP ROM"))
         return 1;

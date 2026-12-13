@@ -104,11 +104,11 @@ struct partner_cpm_cmos_configuration {
 struct machine_configuration {
     unsigned version = 1;
     machine_model model = machine_model::crt;
-    std::string rom = "roms/partner_crt.rom";
+    std::string rom = "assets/roms/partner_crt.rom";
     terminal_profile terminal = terminal_profile::vt52;
     machine_boot_target boot = machine_boot_target::default_target;
     std::array<floppy_configuration, 2> floppies{{
-        {"disks/fdd-partner-p.img", floppy_media_type::partner},
+        {"assets/disks/fdd-partner-p.img", floppy_media_type::partner},
         {"", floppy_media_type::free}
     }};
     hard_disk_configuration hard_disk;

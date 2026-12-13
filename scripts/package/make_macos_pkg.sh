@@ -26,31 +26,31 @@ mkdir -p "$contents/MacOS" "$contents/shared" "$contents/Resources" \
 cp -a "$stage/bin/." "$contents/MacOS/"
 rm -f "$contents/MacOS/partnerp" "$contents/MacOS/partnerg"
 cp -a "$stage/shared/." "$contents/shared/"
-for directory in assets roms disks docs; do
+for directory in assets docs; do
     cp -a "$stage/$directory" "$contents/Resources/$directory"
 done
 cp "$stage/partner_cmos.bin" "$contents/Resources/partner_cmos.bin"
 iconutil -c icns -o "$contents/Resources/partner.icns" \
-    packaging/icons/partner.iconset
+    scripts/package/icons/partner.iconset
 iconutil -c icns -o "$partnerg_contents/Resources/partner.icns" \
-    packaging/icons/partner.iconset
+    scripts/package/icons/partner.iconset
 iconutil -c icns -o "$mcp_contents/Resources/mcp.icns" \
-    packaging/icons/mcp.iconset
+    scripts/package/icons/mcp.iconset
 
 compile_launcher() {
     local profile=$1
     local destination=$2
     xcrun --sdk macosx clang -std=c17 -Os -Wall -Wextra -Werror \
         -mmacosx-version-min=12.0 "-DIDP_LAUNCH_PROFILE=$profile" \
-        packaging/macos/bundle-launcher.c -o "$destination"
+        scripts/package/macos/bundle-launcher.c -o "$destination"
 }
 compile_launcher 1 "$contents/MacOS/partnerp"
 compile_launcher 2 "$partnerg_contents/MacOS/partnerg"
 compile_launcher 0 "$mcp_contents/MacOS/idp-mcp"
 
-sed -e "s/@VERSION@/$version/g" packaging/macos/Info.plist.in > "$contents/Info.plist"
-sed -e "s/@VERSION@/$version/g" packaging/macos/PartnerG-Info.plist.in > "$partnerg_contents/Info.plist"
-sed -e "s/@VERSION@/$version/g" packaging/macos/MCP-Info.plist.in > "$mcp_contents/Info.plist"
+sed -e "s/@VERSION@/$version/g" scripts/package/macos/Info.plist.in > "$contents/Info.plist"
+sed -e "s/@VERSION@/$version/g" scripts/package/macos/PartnerG-Info.plist.in > "$partnerg_contents/Info.plist"
+sed -e "s/@VERSION@/$version/g" scripts/package/macos/MCP-Info.plist.in > "$mcp_contents/Info.plist"
 plutil -lint "$contents/Info.plist"
 plutil -lint "$partnerg_contents/Info.plist"
 plutil -lint "$mcp_contents/Info.plist"
@@ -67,8 +67,8 @@ test -s "$mcp_contents/Resources/mcp.icns"
 test -s "$contents/Resources/assets/icons/partner.ico"
 test -s "$contents/Resources/assets/icons/mcp.ico"
 cmp -s "$stage/partner_cmos.bin" "$contents/Resources/partner_cmos.bin"
-test -s "$contents/Resources/disks/hdd-partner-p-system.img"
-test -s "$contents/Resources/disks/hdd-partner-g-system.img"
+test -s "$contents/Resources/assets/disks/hdd-partner-p-system.img"
+test -s "$contents/Resources/assets/disks/hdd-partner-g-system.img"
 "$contents/MacOS/partnerp" --help >/dev/null 2>&1
 "$partnerg_contents/MacOS/partnerg" --help >/dev/null 2>&1
 test "$("$mcp_contents/MacOS/idp-mcp" --version)" = "idp-mcp $version"
@@ -95,7 +95,7 @@ install -m 755 "$stage/bin/partnerg" "$payload/usr/local/bin/partnerg"
 mkdir -p "$output"
 pkg="$output/Iskra-Delta-Partner-${version}-macOS-${architecture}.pkg"
 pkgbuild --root "$payload" \
-    --scripts packaging/macos/scripts \
+    --scripts scripts/package/macos/scripts \
     --identifier org.iskradelta.partner-emulator \
     --version "$version" \
     --install-location / \

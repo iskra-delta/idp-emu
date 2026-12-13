@@ -7,7 +7,13 @@ namespace runtime_paths {
 
 // Find a read-only resource in a source checkout, portable runtime tree, or
 // macOS application bundle. Returns the original relative name if not found.
+// Legacy roms/ and disks/ paths also resolve to assets/roms/ and assets/disks/.
 std::string find_resource(const std::string &relative);
+
+// ROMs and disk images moved from roms/ and disks/ to assets/roms/ and
+// assets/disks/. Return the new relative path for a legacy one that no longer
+// resolves, and every other path unchanged.
+std::string upgrade_legacy_media_path(const std::string &relative);
 
 // Return a per-user writable location, creating its parent directories.
 std::filesystem::path user_file(const std::filesystem::path &relative);

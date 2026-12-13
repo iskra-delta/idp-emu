@@ -71,16 +71,16 @@ Examples:
 Current repository media files:
 
 - ROMs:
-  - `roms/partner_crt.rom` (Partner P/CRT path)
-  - `roms/partner_gdp.rom` (Partner G/GDP path)
+  - `assets/roms/partner_crt.rom` (Partner P/CRT path)
+  - `assets/roms/partner_gdp.rom` (Partner G/GDP path)
 - Floppies:
-  - `disks/fdd-partner-p.img` (P model floppy image)
-  - `disks/fdd-partner-g.img` (G model floppy image)
+  - `assets/disks/fdd-partner-p.img` (P model floppy image)
+  - `assets/disks/fdd-partner-g.img` (G model floppy image)
 - Hard disks:
-  - `disks/hdd-partner-p-system.img` (bootable P/CRT CP/M system HDD)
-  - `disks/hdd-partner-g.img` (G model HDD image with startup programs)
-  - `disks/hdd-partner-g-empty.img` (empty G model HDD image)
-  - `disks/hdd-partner-g-system.img` (basic G/GDP CP/M system HDD)
+  - `assets/disks/hdd-partner-p-system.img` (bootable P/CRT CP/M system HDD)
+  - `assets/disks/hdd-partner-g.img` (G model HDD image with startup programs)
+  - `assets/disks/hdd-partner-g-empty.img` (empty G model HDD image)
+  - `assets/disks/hdd-partner-g-system.img` (basic G/GDP CP/M system HDD)
 
 ### CPU and Chipset Overview
 

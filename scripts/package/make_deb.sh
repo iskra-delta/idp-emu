@@ -19,15 +19,15 @@ mkdir -p "$install_root" "$package_root/DEBIAN" \
 cp -a "$stage/." "$install_root/"
 ln -s /opt/iskra-delta-partner/bin/idp-emu "$package_root/usr/bin/idp-emu"
 ln -s /opt/iskra-delta-partner/bin/idp-mcp "$package_root/usr/bin/idp-mcp"
-install -m 755 packaging/linux/partnerp "$install_root/bin/partnerp"
-install -m 755 packaging/linux/partnerg "$install_root/bin/partnerg"
+install -m 755 scripts/package/linux/partnerp "$install_root/bin/partnerp"
+install -m 755 scripts/package/linux/partnerg "$install_root/bin/partnerg"
 ln -s /opt/iskra-delta-partner/bin/partnerp "$package_root/usr/bin/partnerp"
 ln -s /opt/iskra-delta-partner/bin/partnerg "$package_root/usr/bin/partnerg"
 
-sed "s/@VERSION@/$version/g" packaging/linux/control.in > "$package_root/DEBIAN/control"
-cp packaging/linux/partnerp.desktop "$package_root/usr/share/applications/"
-cp packaging/linux/partnerg.desktop "$package_root/usr/share/applications/"
-cp packaging/linux/idp-mcp.desktop "$package_root/usr/share/applications/"
+sed "s/@VERSION@/$version/g" scripts/package/linux/control.in > "$package_root/DEBIAN/control"
+cp scripts/package/linux/partnerp.desktop "$package_root/usr/share/applications/"
+cp scripts/package/linux/partnerg.desktop "$package_root/usr/share/applications/"
+cp scripts/package/linux/idp-mcp.desktop "$package_root/usr/share/applications/"
 for size in 16 24 32 48 64 128; do
     icon_root="$icon_theme_root/${size}x${size}/apps"
     mkdir -p "$icon_root"
@@ -83,7 +83,7 @@ fi
 cmp -s "$stage/partner_cmos.bin" "$install_root/partner_cmos.bin"
 test ! -e "$package_root/usr/bin/partner"
 test ! -e "$package_root/usr/share/applications/partner.desktop"
-mapfile -t packaged_disks < <(find "$install_root/disks" -mindepth 1 -maxdepth 1 \
+mapfile -t packaged_disks < <(find "$install_root/assets/disks" -mindepth 1 -maxdepth 1 \
     -printf '%f\n' | sort)
 test "${packaged_disks[*]}" = \
     "hdd-partner-g-system.img hdd-partner-p-system.img"

@@ -38,11 +38,11 @@ int main()
     bool ok = true;
     {
         partner_crt emu(terminal_profile::vt52, nvram.string());
-        emu.load_rom(std::string(IDP_SOURCE_ROOT) + "/roms/partner_crt.rom");
+        emu.load_rom(std::string(IDP_SOURCE_ROOT) + "/assets/roms/partner_crt.rom");
         const char *image_override = std::getenv("IDP_TEST_CRT_HDD");
         emu.load_hdd(image_override != nullptr ? image_override :
             std::string(IDP_SOURCE_ROOT) +
-                "/disks/hdd-partner-p-system.img");
+                "/assets/disks/hdd-partner-p-system.img");
         emu.reset();
 
         bool hard_disk_routine_entered = false;

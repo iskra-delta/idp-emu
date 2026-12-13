@@ -16,7 +16,7 @@ import sys
 import tempfile
 
 
-COMMON_REQUIRED_DIRECTORIES = ("roms", "disks", "assets", "docs")
+COMMON_REQUIRED_DIRECTORIES = ("assets", "assets/roms", "assets/disks", "docs")
 EXPECTED_CMOS = bytes.fromhex("00 00 80 08 40 00 90 4f")
 EXPECTED_PAKET_SIZE = 31003
 EXPECTED_PAKET_SHA256 = (
@@ -52,10 +52,10 @@ BASIC_CPM_FILES = {
 ICON_SIZES = (16, 24, 32, 48, 64, 128, 256)
 REQUIRED_MEDIA = (
     "partner_cmos.bin",
-    "roms/partner_crt.rom",
-    "roms/partner_gdp.rom",
-    "disks/hdd-partner-p-system.img",
-    "disks/hdd-partner-g-system.img",
+    "assets/roms/partner_crt.rom",
+    "assets/roms/partner_gdp.rom",
+    "assets/disks/hdd-partner-p-system.img",
+    "assets/disks/hdd-partner-g-system.img",
 )
 WINDOWS_LAUNCHERS = {
     "partnerp.bat": "--model crt --system-crt-hdd",
@@ -308,7 +308,7 @@ def main() -> int:
         path = root / relative
         if not path.is_file() or path.stat().st_size == 0:
             fail(f"missing or empty release media: {relative}")
-    packaged_images = {path.name for path in (root / "disks").iterdir()}
+    packaged_images = {path.name for path in (root / "assets/disks").iterdir()}
     if packaged_images != PACKAGED_DISK_IMAGES:
         fail(
             "release must contain only the two system hard disks; "
@@ -319,7 +319,7 @@ def main() -> int:
     # a missing, stale, or display-specific PAKET.COM.
     packaged_pakets = (
         extract_cpm_file(
-            root / "disks/hdd-partner-p-system.img",
+            root / "assets/disks/hdd-partner-p-system.img",
             1 * 32 * 256,
             1024,
             "PAKET.COM",
@@ -327,7 +327,7 @@ def main() -> int:
             extent_mask=1,
         ),
         extract_cpm_file(
-            root / "disks/hdd-partner-g-system.img",
+            root / "assets/disks/hdd-partner-g-system.img",
             1 * 32 * 256,
             1024,
             "PAKET.COM",
@@ -343,8 +343,8 @@ def main() -> int:
             fail("CP/M boot media contains the wrong PAKET.COM build")
     expected_cpm_files = {(0, name) for name in BASIC_CPM_FILES}
     for relative in (
-        "disks/hdd-partner-p-system.img",
-        "disks/hdd-partner-g-system.img",
+        "assets/disks/hdd-partner-p-system.img",
+        "assets/disks/hdd-partner-g-system.img",
     ):
         actual_cpm_files = cpm_directory_files(
             root / relative,
@@ -358,7 +358,7 @@ def main() -> int:
                 f"basic CP/M manifest mismatch in {relative}; "
                 f"missing={missing}, unexpected={unexpected}"
             )
-    for rom in (root / "roms").glob("*.rom"):
+    for rom in (root / "assets/roms").glob("*.rom"):
         if rom.stat().st_size != 2048:
             fail(f"Partner ROM must be exactly 2048 bytes: {rom}")
     cmos = (root / "partner_cmos.bin").read_bytes()

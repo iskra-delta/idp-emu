@@ -98,13 +98,13 @@ def main() -> None:
         "source",
         nargs="?",
         type=Path,
-        default=Path("disks/hdd-partner-g-system.img"),
+        default=Path("assets/disks/hdd-partner-g-system.img"),
     )
     parser.add_argument(
         "output",
         nargs="?",
         type=Path,
-        default=Path("disks/hdd-partner-p-system.img"),
+        default=Path("assets/disks/hdd-partner-p-system.img"),
     )
     args = parser.parse_args()
     if args.source.resolve() == args.output.resolve():

@@ -37,7 +37,7 @@ void usage(std::ostream &out)
         << "Invisible Iskra Delta Partner emulator and MCP stdio server.\n"
         << "stdout carries JSON-RPC only while serving.\n\n"
         << "  --model crt|gdp   machine model (default: crt)\n"
-        << "  --rom FILE        boot ROM (default: model ROM in roms/)\n"
+        << "  --rom FILE        boot ROM (default: model ROM in assets/roms/)\n"
         << "  --no-rom          start without a ROM\n"
         << "  --fd0 FILE        attach floppy drive 0 (also --fd1..--fd3)\n"
         << "  --hdd FILE        attach SASI hard-disk image\n"
@@ -126,7 +126,7 @@ int main(int argc, char **argv)
         if (!settings.no_rom) {
             const std::string rom = runtime_paths::find_resource(
                 settings.rom.empty()
-                    ? "roms/partner_" + settings.model + ".rom"
+                    ? "assets/roms/partner_" + settings.model + ".rom"
                     : settings.rom);
             machine->load_rom(rom);
         }

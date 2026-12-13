@@ -260,8 +260,8 @@ void dump_bytes(const partner_crt& idp, uint16_t base, int count, const char* la
 }
 
 int main(int argc, char** argv) {
-    std::string rom_file = "roms/partner_crt.rom";
-    std::string disk_file = "disks/fdd-partner-p.img";
+    std::string rom_file = "assets/roms/partner_crt.rom";
+    std::string disk_file = "assets/disks/fdd-partner-p.img";
     std::string hdd_file;
     bool hdd_mode = false;
     for (int i = 1; i < argc; i++) {

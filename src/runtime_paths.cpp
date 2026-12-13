@@ -119,7 +119,32 @@ fs::path available_backup_path(const fs::path &destination)
     }
     return candidate;
 }
+
+std::optional<fs::path> locate_resource(const fs::path &relative)
+{
+    std::error_code error;
+    for (const fs::path &candidate : resource_candidates(relative)) {
+        error.clear();
+        if (fs::exists(candidate, error) && !error)
+            return candidate.lexically_normal();
+    }
+    return std::nullopt;
+}
+
+bool is_legacy_media_path(const std::string &relative)
+{
+    return relative.starts_with("roms/") || relative.starts_with("disks/");
+}
+
+constexpr const char *ASSETS_PREFIX = "assets/";
 } // namespace
+
+std::string upgrade_legacy_media_path(const std::string &relative)
+{
+    if (!is_legacy_media_path(relative) || locate_resource(relative))
+        return relative;
+    return ASSETS_PREFIX + relative;
+}
 
 std::string find_resource(const std::string &relative)
 {
@@ -128,12 +153,8 @@ std::string find_resource(const std::string &relative)
     const fs::path input(relative);
     if (input.is_absolute())
         return input.lexically_normal().string();
-    std::error_code error;
-    for (const fs::path &candidate : resource_candidates(input)) {
-        error.clear();
-        if (fs::exists(candidate, error) && !error)
-            return candidate.lexically_normal().string();
-    }
+    if (const auto found = locate_resource(upgrade_legacy_media_path(relative)))
+        return found->string();
     return relative;
 }
 
@@ -232,8 +253,14 @@ std::string synchronize_mutable_copy(
 
 std::string mutable_resource_copy(const std::string &relative)
 {
-    const fs::path source(find_resource(relative));
-    const fs::path destination = user_file(relative);
+    const std::string upgraded = upgrade_legacy_media_path(relative);
+    const fs::path source(find_resource(upgraded));
+    // Writable copies keep the names they had before the media moved under
+    // assets/, so upgrades continue to use the copies users already have.
+    std::string user_relative = upgraded;
+    if (user_relative.starts_with(ASSETS_PREFIX))
+        user_relative.erase(0, std::char_traits<char>::length(ASSETS_PREFIX));
+    const fs::path destination = user_file(user_relative);
     return synchronize_mutable_copy(source, destination);
 }
 } // namespace runtime_paths

@@ -209,7 +209,7 @@ jobs:
           New-Item -ItemType Directory -Force dist/packages | Out-Null
           $source = (Resolve-Path dist/tree).Path
           $destination = (Resolve-Path dist/packages).Path
-          iscc packaging/windows/idp-emu.iss `
+          iscc scripts/package/windows/idp-emu.iss `
             "/DSourceDir=$source" `
             "/DAppVersion=${{ steps.version.outputs.value }}" `
             "/DOutputDir=$destination"

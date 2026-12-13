@@ -27,7 +27,7 @@ import sys
 import time
 
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]
 PROJECTS = REPO.parent
 
 
@@ -162,7 +162,7 @@ def run_case(case: Case, image: Path, output_dir: Path, max_ticks: int) -> dict[
 
     env = os.environ.copy()
     env.update({
-        "IDP_HDD": str(REPO / "disks/hdd-partner-g-system.img"),
+        "IDP_HDD": str(REPO / "assets/disks/hdd-partner-g-system.img"),
         "IDP_FLOPPY": str(image),
         "IDP_NVRAM": str(nvram),
         "IDP_FIXED_RTC": "946684800",
@@ -178,7 +178,7 @@ def run_case(case: Case, image: Path, output_dir: Path, max_ticks: int) -> dict[
         "IDP_DUMP_PGM": str(pgm),
     })
     completed = subprocess.run(
-        [str(REPO / "bin/idp-gdp-probe")],
+        [str(REPO / "build/runtime/idp-gdp-probe")],
         cwd=REPO,
         env=env,
         text=True,

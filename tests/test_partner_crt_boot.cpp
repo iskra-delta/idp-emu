@@ -25,8 +25,8 @@ bool check(bool condition, const char *message)
 int main()
 {
     partner_crt emu(terminal_profile::vt52, "");
-    emu.load_rom(std::string(IDP_SOURCE_ROOT) + "/roms/partner_crt.rom");
-    emu.load_disk(0, std::string(IDP_SOURCE_ROOT) + "/disks/fdd-partner-p.img");
+    emu.load_rom(std::string(IDP_SOURCE_ROOT) + "/assets/roms/partner_crt.rom");
+    emu.load_disk(0, std::string(IDP_SOURCE_ROOT) + "/assets/disks/fdd-partner-p.img");
     if (!check(emu.is_rom_enabled(), "could not load the Partner CRT ROM"))
         return 1;
     emu.reset();

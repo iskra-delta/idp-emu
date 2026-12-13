@@ -75,7 +75,7 @@ if(WIN32)
     set(IDP_WINDOWS_ICON
         "${CMAKE_SOURCE_DIR}/assets/icons/partner.ico")
     configure_file(
-        "${CMAKE_SOURCE_DIR}/packaging/windows/partner.rc.in"
+        "${CMAKE_SOURCE_DIR}/scripts/package/windows/partner.rc.in"
         "${CMAKE_CURRENT_BINARY_DIR}/partner.rc"
         @ONLY)
     set_source_files_properties(
@@ -113,7 +113,7 @@ if(WIN32)
     set(IDP_WINDOWS_MCP_ICON
         "${CMAKE_SOURCE_DIR}/assets/icons/mcp.ico")
     configure_file(
-        "${CMAKE_SOURCE_DIR}/packaging/windows/mcp.rc.in"
+        "${CMAKE_SOURCE_DIR}/scripts/package/windows/mcp.rc.in"
         "${CMAKE_CURRENT_BINARY_DIR}/mcp.rc"
         @ONLY)
     set_source_files_properties(
@@ -178,26 +178,26 @@ if(UNIX AND NOT APPLE)
     target_link_options(idp-mcp PRIVATE -Wl,--disable-new-dtags)
 endif()
 
-install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets" DESTINATION .)
-install(FILES
-    "${CMAKE_SOURCE_DIR}/roms/partner_crt.rom"
-    "${CMAKE_SOURCE_DIR}/roms/partner_gdp.rom"
-    DESTINATION roms)
+# Releases ship the fonts, icons, both ROMs, and only the two system hard
+# disks; the other disk images and assets/cpm stay in the source tree.
+install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets" DESTINATION .
+    PATTERN "disks" EXCLUDE
+    PATTERN "cpm" EXCLUDE)
 install(FILES "${CMAKE_SOURCE_DIR}/partner_cmos.bin" DESTINATION .)
 install(FILES
-    "${CMAKE_SOURCE_DIR}/disks/hdd-partner-p-system.img"
-    "${CMAKE_SOURCE_DIR}/disks/hdd-partner-g-system.img"
-    DESTINATION disks)
+    "${CMAKE_SOURCE_DIR}/assets/disks/hdd-partner-p-system.img"
+    "${CMAKE_SOURCE_DIR}/assets/disks/hdd-partner-g-system.img"
+    DESTINATION assets/disks)
 if(WIN32)
     install(FILES
-        "${CMAKE_SOURCE_DIR}/packaging/windows/partnerp.bat"
-        "${CMAKE_SOURCE_DIR}/packaging/windows/partnerg.bat"
+        "${CMAKE_SOURCE_DIR}/scripts/package/windows/partnerp.bat"
+        "${CMAKE_SOURCE_DIR}/scripts/package/windows/partnerg.bat"
         DESTINATION .)
 endif()
 if(UNIX)
     install(PROGRAMS
-        "${CMAKE_SOURCE_DIR}/packaging/linux/partnerp"
-        "${CMAKE_SOURCE_DIR}/packaging/linux/partnerg"
+        "${CMAKE_SOURCE_DIR}/scripts/package/linux/partnerp"
+        "${CMAKE_SOURCE_DIR}/scripts/package/linux/partnerg"
         DESTINATION bin)
 endif()
 install(FILES

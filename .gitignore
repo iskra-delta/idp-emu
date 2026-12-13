@@ -3,8 +3,6 @@
 bin/
 dist/
 lab/
-tools/zx0/build/
-tools/zx0/bin/
 __pycache__/
 *.py[cod]
 
@@ -22,5 +20,4 @@ recordings/
 tests/dump/
 
 # Assets (roms, etc.)
-/disks/
 partner_cmos.bin
