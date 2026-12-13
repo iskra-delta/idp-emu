@@ -4,6 +4,14 @@ on:
   push:
     tags:
       - "v*"
+  # Manual test runs build, test, and package every platform and keep the
+  # installers as workflow artifacts; only tag pushes publish a release.
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to embed in the test build (1.2.3)"
+        required: true
+        default: "0.0.0"
 
 permissions:
   contents: write
@@ -26,12 +34,23 @@ jobs:
       - name: Validate and extract version
         id: version
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Release tags must have the form v1.2.3" >&2
-            exit 2
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Release tags must have the form v1.2.3" >&2
+              exit 2
+            fi
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$INPUT_VERSION"
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "The version input must have the form 1.2.3" >&2
+              exit 2
+            fi
           fi
-          echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          echo "value=$version" >> "$GITHUB_OUTPUT"
       - name: Install native build tools
         run: |
           sudo apt-get update
@@ -50,6 +69,7 @@ jobs:
         run: >-
           cmake -S . -B tests/dump/build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
+          -DIDP_VERSION=${{ steps.version.outputs.value }}
           -DIDP_STATIC_RUNTIME=ON
           -DCMAKE_TOOLCHAIN_FILE=${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake
           -DVCPKG_TARGET_TRIPLET=x64-linux
@@ -97,12 +117,23 @@ jobs:
       - name: Validate and extract version
         id: version
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Release tags must have the form v1.2.3" >&2
-            exit 2
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Release tags must have the form v1.2.3" >&2
+              exit 2
+            fi
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$INPUT_VERSION"
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "The version input must have the form 1.2.3" >&2
+              exit 2
+            fi
           fi
-          echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          echo "value=$version" >> "$GITHUB_OUTPUT"
       - name: Prepare pinned vcpkg
         uses: lukka/run-vcpkg@v11
         with:
@@ -113,6 +144,7 @@ jobs:
         run: >-
           cmake -S . -B tests/dump/build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
+          -DIDP_VERSION=${{ steps.version.outputs.value }}
           -DCMAKE_TOOLCHAIN_FILE=${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake
           -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }}
           -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
@@ -151,12 +183,23 @@ jobs:
       - name: Validate and extract version
         id: version
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Release tags must have the form v1.2.3" >&2
-            exit 2
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Release tags must have the form v1.2.3" >&2
+              exit 2
+            fi
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$INPUT_VERSION"
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "The version input must have the form 1.2.3" >&2
+              exit 2
+            fi
           fi
-          echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          echo "value=$version" >> "$GITHUB_OUTPUT"
       - name: Install installer toolchain
         shell: pwsh
         run: choco install innosetup --no-progress -y
@@ -179,6 +222,7 @@ jobs:
             "-B", "tests/dump/build",
             "-G", "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
+            "-DIDP_VERSION=${{ steps.version.outputs.value }}",
             "-DIDP_STATIC_RUNTIME=ON",
             "-DCMAKE_TOOLCHAIN_FILE=$toolchain",
             "-DVCPKG_TARGET_TRIPLET=x64-windows-static"
@@ -230,6 +274,7 @@ jobs:
   publish:
     name: Publish GitHub release
     needs: [linux, macos, windows]
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
