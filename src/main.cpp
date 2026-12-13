@@ -581,6 +581,7 @@ int main(int argc, char **argv)
         }
 
         // Command-line options have field-level precedence over the JSON.
+        const machine_model saved_model = active_configuration.model;
         if (rom_explicit && !model_explicit) {
             std::string low = rom_file;
             for (char &c : low)
@@ -603,6 +604,11 @@ int main(int argc, char **argv)
         }
         if (rom_explicit)
             active_configuration.rom = rom_file;
+        // The saved CP/M CMOS settings belong to the saved model. Like the
+        // GUI's model switch, a different model from the command line starts
+        // from its CMOS file, or from its own defaults when there is none.
+        if (active_configuration.model != saved_model)
+            active_configuration.partner_cpm_cmos = partner_cpm_cmos_configuration{};
         if ((rom_explicit || model_explicit) && !terminal_explicit &&
             active_configuration.model == machine_model::crt)
             active_configuration.terminal = terminal_profile::vt52;

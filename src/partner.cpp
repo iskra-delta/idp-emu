@@ -1542,7 +1542,10 @@ void partner::service_sio_device(sio_port_id port, z80sio_t *chip, int channel)
         else if (cfg.kind == sio_device_kind::internal_squid)
         {
             if (internal_squid_ == nullptr)
+            {
                 internal_squid_ = std::make_unique<internal_squid_server>();
+                internal_squid_->set_clock(&tick_count, PARTNER_CPU_CLOCK_HZ);
+            }
             (void)internal_squid_->receive_serial_byte(tx);
             internal_squid_->service(rt.rx_fifo, ch.rts);
             rt.next_internal_squid_poll_tick = tick_count + 2048;

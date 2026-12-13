@@ -17,6 +17,8 @@ public:
     internal_squid_server(const internal_squid_server &) = delete;
     internal_squid_server &operator=(const internal_squid_server &) = delete;
 
+    // See squid_link_server::set_clock.
+    void set_clock(const std::uint64_t *ticks, std::uint64_t ticks_per_second);
     void reset_link();
     bool can_receive_serial_byte() const;
     bool receive_serial_byte(std::uint8_t byte);

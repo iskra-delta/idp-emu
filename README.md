@@ -189,7 +189,7 @@ args = ["--model", "gdp", "--hdd", "/absolute/path/to/hdd.img"]
 See the [command-line reference](docs/COMMAND-LINE.md#invisible-mcp-server)
 for startup options and the complete tool list.
 
-In VS Code, `F5` defaults to the `Original Partner GDP CP/M` launch configuration from `.vscode/launch.json`. It boots the original Partner GDP ROM from `assets/roms/partner_gdp.rom` with the basic CP/M hard-disk image from `assets/disks/hdd-partner-g-system.img` and keeps its CMOS settings in `partner_cmos.bin`. The disk contains the standard CP/M Plus file and system maintenance commands (`DIR`, `PIP`, `RENAME`, `ERASE`, `TYPE`, `SHOW`, `SET`, `SETDEF`, `DATE`, `DEVICE`, and their supporting utilities) plus `PAKET.COM`, `KAMENJE.COM`, and `URA.COM` in user area 0. It contains no `PROFILE.SUB`, languages, office applications, or user data.
+In VS Code, `.vscode/launch.json` provides two `F5` launch configurations. `Partner GDP` boots the original Partner GDP ROM from `assets/roms/partner_gdp.rom` with the basic CP/M hard-disk image from `assets/disks/hdd-partner-g-system.img` and keeps its CMOS settings in `partner_cmos.bin`. The disk contains the standard CP/M Plus file and system maintenance commands (`DIR`, `PIP`, `RENAME`, `ERASE`, `TYPE`, `SHOW`, `SET`, `SETDEF`, `DATE`, `DEVICE`, and their supporting utilities) plus `PAKET.COM` in user area 0. It contains no `PROFILE.SUB`, languages, office applications, demos, or user data. `Partner CRT` boots the original Partner CRT ROM from `assets/roms/partner_crt.rom` with the Partner P system hard disk `assets/disks/hdd-partner-p-system.img`; it keeps its own CMOS settings (VT52 terminal, 80 columns) in `build/partner_crt_cmos.bin`, which `make clean` resets.
 
 ### Type commands after startup
 

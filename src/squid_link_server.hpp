@@ -32,6 +32,12 @@ public:
     squid_link_server(const squid_link_server &) = delete;
     squid_link_server &operator=(const squid_link_server &) = delete;
 
+    // Counts protocol time in the guest machine's clock: on real hardware
+    // the CPU runs at its rated speed, so the machine's own clock is real
+    // time to the device at the other end of the cable. Without a clock,
+    // the host's monotonic clock is used.
+    void set_clock(const std::uint64_t *ticks, std::uint64_t ticks_per_second);
+
     void reset();
     bool can_receive_serial_byte() const;
     bool receive_serial_byte(std::uint8_t byte);

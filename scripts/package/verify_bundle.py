@@ -18,9 +18,9 @@ import tempfile
 
 COMMON_REQUIRED_DIRECTORIES = ("assets", "assets/roms", "assets/disks", "docs")
 EXPECTED_CMOS = bytes.fromhex("00 00 80 08 85 00 90 4f")
-EXPECTED_PAKET_SIZE = 31003
+EXPECTED_PAKET_SIZE = 30414
 EXPECTED_PAKET_SHA256 = (
-    "1f81b6bec27a377f88f99560c060dd06ebe6bb3e243097fcfd36bb667bfff14d"
+    "c1094c8ae6f56aa9dbe3aa83da1fc5160cf41e2f644c27197a73218254f4f906"
 )
 BASIC_CPM_FILES = {
     "CCP.COM",
@@ -48,11 +48,6 @@ BASIC_CPM_FILES = {
     "SHOW.COM",
     "SUBMIT.COM",
     "TYPE.COM",
-}
-# The Partner G system disk also carries two Partner programs.
-G_SYSTEM_EXTRA_FILES = {
-    "KAMENJE.COM",
-    "URA.COM",
 }
 ICON_SIZES = (16, 24, 32, 48, 64, 128, 256)
 REQUIRED_MEDIA = (
@@ -346,13 +341,11 @@ def main() -> int:
         packaged_paket = packaged_paket[:EXPECTED_PAKET_SIZE]
         if hashlib.sha256(packaged_paket).hexdigest() != EXPECTED_PAKET_SHA256:
             fail("CP/M boot media contains the wrong PAKET.COM build")
-    for relative, extra_files in (
-        ("assets/disks/hdd-partner-p-system.img", set()),
-        ("assets/disks/hdd-partner-g-system.img", G_SYSTEM_EXTRA_FILES),
+    expected_cpm_files = {(0, name) for name in BASIC_CPM_FILES}
+    for relative in (
+        "assets/disks/hdd-partner-p-system.img",
+        "assets/disks/hdd-partner-g-system.img",
     ):
-        expected_cpm_files = {
-            (0, name) for name in BASIC_CPM_FILES | extra_files
-        }
         actual_cpm_files = cpm_directory_files(
             root / relative,
             1 * 32 * 256,

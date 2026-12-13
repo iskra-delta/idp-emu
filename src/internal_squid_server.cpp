@@ -213,6 +213,12 @@ internal_squid_server::internal_squid_server()
 
 internal_squid_server::~internal_squid_server() = default;
 
+void internal_squid_server::set_clock(const std::uint64_t *ticks,
+                                      std::uint64_t ticks_per_second)
+{
+    link_.set_clock(ticks, ticks_per_second);
+}
+
 void internal_squid_server::reset_link()
 {
     link_.reset();

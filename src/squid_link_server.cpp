@@ -44,6 +44,9 @@ struct squid_link_server::implementation
     std::uint64_t session_id = 0;
     bool was_link_up = false;
     std::chrono::steady_clock::time_point clock_origin{};
+    const std::uint64_t *machine_ticks = nullptr;
+    std::uint64_t machine_ticks_per_second = 0;
+    std::uint64_t machine_tick_origin = 0;
 
     implementation()
     {
@@ -83,11 +86,26 @@ struct squid_link_server::implementation
     {
         if (active == nullptr)
             return 0;
-        const auto elapsed = std::chrono::steady_clock::now() -
-            active->clock_origin;
-        return static_cast<std::uint8_t>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(elapsed) /
-            protocol_tick);
+        return static_cast<std::uint8_t>(active->elapsed() / protocol_tick);
+    }
+
+    std::chrono::milliseconds elapsed() const
+    {
+        if (machine_ticks == nullptr)
+            return std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - clock_origin);
+        // A machine reset may restart the tick counter.
+        const std::uint64_t now = *machine_ticks;
+        const std::uint64_t ticks = now >= machine_tick_origin
+            ? now - machine_tick_origin : now;
+        return std::chrono::milliseconds(
+            ticks / (machine_ticks_per_second / 1000U));
+    }
+
+    void restart_clock()
+    {
+        clock_origin = std::chrono::steady_clock::now();
+        machine_tick_origin = machine_ticks != nullptr ? *machine_ticks : 0;
     }
 
     void reset()
@@ -100,7 +118,7 @@ struct squid_link_server::implementation
         expected_request_size = 0;
         was_link_up = false;
         ++session_id;
-        clock_origin = std::chrono::steady_clock::now();
+        restart_clock();
 
         platform.send_char = send_character;
         platform.recv_char = receive_character;
@@ -245,6 +263,15 @@ bool squid_link_server::set_default_payload_bytes(std::uint8_t bytes)
         return false;
     configured_payload_bytes = bytes;
     return true;
+}
+
+void squid_link_server::set_clock(const std::uint64_t *ticks,
+                                  std::uint64_t ticks_per_second)
+{
+    const bool usable = ticks != nullptr && ticks_per_second >= 1000U;
+    implementation_->machine_ticks = usable ? ticks : nullptr;
+    implementation_->machine_ticks_per_second = usable ? ticks_per_second : 0;
+    implementation_->restart_clock();
 }
 
 void squid_link_server::reset()

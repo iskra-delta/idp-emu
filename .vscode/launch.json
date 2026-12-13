@@ -2,7 +2,7 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Original Partner GDP CP/M",
+      "name": "Partner GDP",
       "type": "cppdbg",
       "request": "launch",
       "program": "${workspaceFolder}/build/runtime/idp-emu",
@@ -15,6 +15,55 @@
         "${workspaceFolder}/partner_cmos.bin",
         "--hdd",
         "${workspaceFolder}/assets/disks/hdd-partner-g-system.img"
+      ],
+      "cwd": "${workspaceFolder}",
+      "stopAtEntry": false,
+      "externalConsole": false,
+      "miDebuggerArgs": "-iex \"set debuginfod enabled off\"",
+      "launchCompleteCommand": "exec-run",
+      "symbolLoadInfo": {
+        "loadAll": false
+      },
+      "environment": [
+        { "name": "DISPLAY", "value": ":0" },
+        { "name": "WAYLAND_DISPLAY", "value": "wayland-0" },
+        { "name": "IDP_EMU_VIEWPORTS", "value": "1" }
+      ],
+      "MIMode": "gdb",
+      "miDebuggerPath": "${workspaceFolder}/scripts/dev/gdb-no-debuginfod.sh",
+      "preLaunchTask": "CMake Build RelWithDebInfo",
+      "setupCommands": [
+        {
+          "description": "Enable async MI so Pause/interrupt works while the target is running",
+          "text": "-gdb-set mi-async on",
+          "ignoreFailures": true
+        },
+        {
+          "description": "Enable pretty-printing for gdb",
+          "text": "-enable-pretty-printing",
+          "ignoreFailures": true
+        },
+        {
+          "description": "Disable pagination in gdb",
+          "text": "set pagination off",
+          "ignoreFailures": true
+        }
+      ]
+    },
+    {
+      "name": "Partner CRT",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/runtime/idp-emu",
+      "args": [
+        "--model",
+        "crt",
+        "--rom",
+        "${workspaceFolder}/assets/roms/partner_crt.rom",
+        "--nvram",
+        "${workspaceFolder}/build/partner_crt_cmos.bin",
+        "--hdd",
+        "${workspaceFolder}/assets/disks/hdd-partner-p-system.img"
       ],
       "cwd": "${workspaceFolder}",
       "stopAtEntry": false,
