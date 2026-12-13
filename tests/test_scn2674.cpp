@@ -560,7 +560,7 @@ static void reference_advance_master_tick(scn2674_t &avdc)
         avdc.cclk_dot_phase++;
         if (avdc.cclk_dot_phase >= avdc.dots_per_character) {
             avdc.cclk_dot_phase = 0u;
-            _scn2674_advance_cclk(&avdc);
+            _scn2674_advance_cclk(&avdc, idle_pins());
         }
     }
 }
@@ -609,6 +609,143 @@ static void test_master_clock_fast_path_matches_dot_edge_reference()
     }
 }
 
+static void test_ac_line_lock()
+{
+    scn2674_t a{};
+    scn2674_init(&a);
+    load_test_timing(a);
+    clocks(a, 16 * 4);
+    CHECK(a.raster_line == 4 && a.raster_char == 0);
+    uint64_t pins = 0;
+    for (int i = 0; i < 16 * 3 + 4; ++i)
+        pins = scn2674_tick_cclk(&a, idle_pins() | SCN2674_ACLL_LOW);
+    CHECK(a.raster_line == 4 && a.raster_char == 4);
+    CHECK((pins & SCN2674_VBLANK) && !(pins & SCN2674_VSYNC));
+    for (int i = 0; i < 12; ++i)
+        pins = scn2674_tick_cclk(&a, idle_pins());
+    CHECK(a.raster_line == 5 && a.raster_char == 0);
+    CHECK(pins & SCN2674_VSYNC);
+}
+
+static void test_buffer_mode_bus_cycles()
+{
+    scn2674_t a{};
+    scn2674_init(&a);
+    CHECK(a.buffer_mode == SCN2674_ROW_BUFFER);
+    load_test_timing(a);
+    a.char_latch = 'X';
+    scn2674_write(&a, 0x35, 0xAA);
+    clocks(a, 4);
+    CHECK((scn2674_sample_pins(&a, idle_pins()) & SCN2674_CTRL_OUTPUTS) ==
+          (SCN2674_WDB | SCN2674_BCE));
+    clocks(a, 1);
+    CHECK(a.vram[0] == 'X');
+    scn2674_write(&a, 0x35, 0xAC);
+    clocks(a, 4);
+    CHECK(scn2674_sample_pins(&a, idle_pins()) & SCN2674_RDB);
+    clocks(a, 1);
+
+    for (unsigned mode = 1; mode <= 3; ++mode) {
+        scn2674_reset(&a);
+        const uint8_t ir[] = {uint8_t(8 | mode), 3, 1, 0, 1, 3};
+        load_ir(a, ir, sizeof(ir));
+        a.char_latch = '!';
+        scn2674_write(&a, 0x35, 0xAB);
+        CHECK(!a.delayed_cmd && a.vram[0] == ' ');
+        scn2674_write(&a, 0x35, 0xA9);
+        clocks(a, 3);
+        CHECK(a.cursor_addr == 1 && !a.delayed_cmd);
+        scn2674_write(&a, 0x35, 0x00);
+        CHECK(a.buffer_mode == SCN2674_ROW_BUFFER);
+    }
+
+    for (unsigned mode = 1; mode <= 2; ++mode) {
+        const uint8_t ir[] = {uint8_t(8 | mode), 3, 1, 0, 1, 3};
+        scn2674_reset(&a);
+        load_ir(a, ir, sizeof(ir));
+        a.display_enabled = true;
+        auto request = [&]() { return scn2674_tick_cclk(&a, idle_pins() | SCN2674_PBREQ); };
+        if (mode == SCN2674_TRANSPARENT) {
+            for (int i = 0; i < 3; ++i)
+                CHECK(!(request() & (SCN2674_BEXT | SCN2674_BACK | SCN2674_BLANK)));
+        }
+        CHECK((request() & (SCN2674_BEXT | SCN2674_BACK | SCN2674_BLANK)) == SCN2674_BLANK);
+        CHECK((request() & (SCN2674_BEXT | SCN2674_BACK)) == SCN2674_BEXT);
+        CHECK((request() & (SCN2674_BEXT | SCN2674_BACK)) == (SCN2674_BEXT | SCN2674_BACK));
+        CHECK(!(scn2674_tick_cclk(&a, idle_pins()) & SCN2674_BEXT));
+        clocks(a, 16 - a.raster_char);
+        CHECK(!(scn2674_sample_pins(&a, idle_pins()) & SCN2674_BLANK));
+        scn2674_write(&a, 0x35, 0x2C);
+        CHECK(scn2674_sample_pins(&a, idle_pins()) & SCN2674_BEXT);
+    }
+
+    scn2674_reset(&a);
+    const uint8_t ir[] = {11, 3, 1, 0, 1, 3};
+    load_ir(a, ir, sizeof(ir));
+    a.display_enabled = true;
+    a.vram[0] = 'A';
+    a.vram[4] = 'B';
+    a.attr_vram[0] = 16;
+    const auto dma = SCN2674_BREQ | SCN2674_MBC;
+    CHECK((scn2674_tick_cclk(&a, idle_pins()) & dma) == dma);
+    a.vram[0] = 'X';
+    a.attr_vram[0] = 0;
+    clocks(a, 15);
+    CHECK(a.row_chars[0] == 'A' && a.row_attrs[0] == 16);
+    CHECK(!(scn2674_sample_pins(&a, idle_pins()) & dma));
+    clocks(a, 5);
+    CHECK((scn2674_sample_pins(&a, idle_pins()) & dma) == SCN2674_BREQ);
+    clocks(a, 11);
+    CHECK((scn2674_sample_pins(&a, idle_pins()) & dma) == dma);
+    CHECK(a.row_chars[0] == 'B');
+}
+
+static void test_split_scroll_and_row_modes()
+{
+    scn2674_t a{};
+    scn2674_init(&a);
+    // Four lines per row, two scrolled rows and a fixed footer.
+    const uint8_t ir[] = {24, 3, 1, 0, 3, 3, 0, 0, 0, 0x30, 0, 0, 0x81, 0x82, 0x92};
+    load_ir(a, ir, sizeof(ir));
+    scn2674_write(&a, 0x3B, 0xC1); // SPL1 + SPL2, address 0100
+    scn2674_write(&a, 0x35, 0x65); // both split IRQs
+    a.display_enabled = true;
+    clocks(a, 4 * 16);
+    CHECK(a.row_start_addr == 0x100 && a.irq_status == 4);
+    CHECK(a.current_double_mode == 2 && a.current_line_address == 1);
+    clocks(a, 2 * 16);
+    CHECK(a.row_start_addr == 0x104 && a.current_double_mode == 3);
+    CHECK(a.current_line_address == 2);
+    clocks(a, 4 * 16);
+    CHECK(a.irq_status == 5 && a.row_start_addr == 0x108);
+    CHECK(a.current_double_mode == 1 && a.current_row == 3);
+    scn2674_write(&a, 0x35, 0x45);
+    clocks(a, 2 * 16);
+    CHECK(a.row_start_addr == 0x100 && a.current_row == 4 && !a.irq_status);
+
+    // Change IR2 mid-row. Sample the two bytes separately, redirecting
+    // the first table row to 0x0242, then resume sequential addressing.
+    scn2674_reset(&a);
+    const uint8_t linear[] = {0x88, 3, 1, 0, 3, 3};
+    load_ir(a, linear, sizeof(linear));
+    a.display_enabled = true;
+    clocks(a, 17);
+    scn2674_write(&a, 0x35, 0x12);
+    scn2674_write(&a, 0x34, 0x81);
+    a.vram[0] = 0x42;
+    clocks(a, 4);
+    a.vram[0] = 0;
+    a.vram[1] = 0x82;
+    clocks(a, 1);
+    a.vram[1] = 0;
+    clocks(a, 10);
+    CHECK(a.row_start_addr == 0x242 && a.start2_addr == 2 && a.current_double_mode == 2);
+    scn2674_write(&a, 0x35, 0x12);
+    scn2674_write(&a, 0x34, 1);
+    clocks(a, 32);
+    CHECK(!a.use_row_table && a.row_start_addr == 0x246 && a.start2_addr == 2);
+}
+
 static void test_idle_tick_matches_generic_tick()
 {
     scn2674_t generic{};
@@ -647,6 +784,8 @@ static void test_idle_tick_matches_generic_tick()
 int main()
 {
     test_all_initialization_registers();
+    test_buffer_mode_bus_cycles();
+    test_split_scroll_and_row_modes();
     test_screen_start_cursor_and_pointer_registers();
     test_buffer_wraparound();
     test_screen_start_sequencer_and_automatic_splits();
@@ -663,6 +802,7 @@ int main()
     test_memory_interface_pins();
     test_external_character_rom_survives_reset();
     test_master_clock_fast_path_matches_dot_edge_reference();
+    test_ac_line_lock();
     test_idle_tick_matches_generic_tick();
     if (fails == 0) std::puts("OK");
     return fails ? 1 : 0;

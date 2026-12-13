@@ -40,7 +40,7 @@ IR table values (address `0x02AC`):
 | 9   | 0x30  | first address = 0, last address = 0x0FFF |
 
 With the 16 MHz/9-dot CMAC setting used for this 80-column stage (user
-manual, Appendix D), CCLK is 1.78 MHz. These registers produce 112 CCLK/line
+manual, Appendix D), CCLK is 1.78 MHz. The free-running AVDC produces 112 CCLK/line
 (63 us) and 311 lines/field (19.6 ms, 51 Hz):
 
 ```text
@@ -48,6 +48,10 @@ Htotal = 2 * (48 + 2*4) = 112 CCLK
 Hfront = 112 - 80 - 4 - 19 = 9 CCLK
 Vtotal = 26*11 + 4 + 7 + 14 = 311 lines
 ```
+
+On the GDP board the clock gate can extend each line and ACLL can hold
+the last vertical front porch line until the EF9367 sync pulse. See
+[Monitor scanout and porch experiments](GDP-AVDC-CMAC-TIMING.md#monitor-scanout-and-porch-experiments).
 
 ### AVDCInit2 (ROM address 0x0286)
 

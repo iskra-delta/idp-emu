@@ -1136,31 +1136,18 @@ static bool test_ultimate_avdc_access_and_ready(bool columns132)
         return false;
     }
 
-    /* The firmware's timing gives a 63 us line and a 50 Hz-class frame in
-       both modes (user manual, Appendices A and D): about 309 lines of 252
-       (80 columns, 16 MHz) or 253.3 (132 columns, 24 MHz) master ticks, so
-       one field is about 78,000 ticks (51 Hz). */
+    // FMAT=00. Each short programmed text line waits at AHSYNC
+    // for the next EF line. ACLL stretches 311 lines to 312.
     {
-        uint64_t field_start = 0u;
-        uint64_t field_ticks = 0u;
-        uint32_t last_field = emu.get_avdc().field_count;
-        int edges = 0;
-        for (uint64_t i = 0; i < 400000u && edges < 2; ++i) {
+        const auto start = avdc.field_count;
+        uint64_t field_start = 0;
+        for (int i = 0; i < 300000 && avdc.field_count < start + 2; ++i) {
             emu.tick();
-            if (emu.get_avdc().field_count != last_field) {
-                last_field = emu.get_avdc().field_count;
-                if (edges == 0)
-                    field_start = emu.get_tick_count();
-                else
-                    field_ticks = emu.get_tick_count() - field_start;
-                edges++;
-            }
+            if (!field_start && avdc.field_count == start + 1)
+                field_start = emu.get_tick_count();
         }
-        if (field_ticks < 76000u || field_ticks > 80000u) {
-            std::printf("test_partner_gdp_memacc: FAIL ultimate %u-column field "
-                        "took %llu ticks, expected about 78,000 (51 Hz)\n",
-                        columns132 ? 132u : 80u,
-                        (unsigned long long)field_ticks);
+        if (!field_start || emu.get_tick_count() - field_start != 312 * 256) {
+            std::puts("FAIL AVDC field did not follow the EF raster");
             return false;
         }
     }
@@ -1178,9 +1165,7 @@ static bool test_ultimate_avdc_access_and_ready(bool columns132)
         emu.tick();
         safe_master_ticks++;
     }
-    const size_t safe_min = columns132 ? 2533u : 2520u;
-    const size_t safe_max = columns132 ? 2534u : 2520u;
-    if (safe_master_ticks < safe_min || safe_master_ticks > safe_max) {
+    if (safe_master_ticks != 10 * 256) {
         std::printf("test_partner_gdp_memacc: FAIL ultimate %u-column safe ticks=%zu\n",
                     columns132 ? 132u : 80u, safe_master_ticks);
         return false;
@@ -1191,10 +1176,7 @@ static bool test_ultimate_avdc_access_and_ready(bool columns132)
         emu.tick();
         restricted_master_ticks++;
     }
-    const size_t restrict_min = columns132 ? 253u : 252u;
-    const size_t restrict_max = columns132 ? 254u : 252u;
-    if (restricted_master_ticks < restrict_min ||
-        restricted_master_ticks > restrict_max) {
+    if (restricted_master_ticks != 256) {
         std::printf("test_partner_gdp_memacc: FAIL ultimate %u-column restricted ticks=%zu\n",
                     columns132 ? 132u : 80u, restricted_master_ticks);
         return false;
@@ -1225,8 +1207,373 @@ static bool test_ultimate_avdc_access_and_ready(bool columns132)
     return true;
 }
 
+// Run real CCLKs, without relying on render_to() to advance the beam.
+static bool advance_fields(partner_gdp_test_shim &emu, unsigned count)
+{
+    const auto &a = emu.get_avdc();
+    const auto target = a.field_count + count;
+    for (unsigned i = 0; i < 200000 * count; ++i) {
+        emu.tick();
+        if (a.field_count == target) return true;
+    }
+    std::puts("test_partner_gdp_memacc: FAIL raster did not finish field");
+    return false;
+}
+
+static void write_ir(partner_gdp_test_shim &emu, uint8_t index, uint8_t value)
+{
+    emu.write_port(0x39, 0x10 | index);
+    emu.write_port(0x38, value);
+}
+
+static void configure_beam(partner_gdp_test_shim &emu, bool wide)
+{
+    configure_ultimate_avdc(emu, wide);
+    emu.write_port(0x39, 0x30); // cursor off
+    emu.write_port(0x31, 0x07);
+    emu.write_port(0x31, 0x0F);
+    emu.write_port(0x30, 0x18); // 512 lines, page 0
+    auto &a = emu.mutable_avdc();
+    // Row table at 0, character data at 0x100. A vertical stroke in
+    // column 10, far enough from either edge to allow both porch shifts.
+    for (int row = 0; row < 26; ++row) {
+        int addr = 0x100 + row * a.chars_per_row;
+        a.vram[2 * row] = addr & 255;
+        a.vram[2 * row + 1] = addr >> 8;
+        a.vram[addr + 10] = 0x21;
+    }
+    std::memset(a.glyph_rom[0x21], 0x80, 11);
+    auto &ef = emu.mutable_ef9367();
+    ef.cr1 = 0;
+    for (int y = 0; y < 512; ++y) ef.fb[0][128 * y] = 1;
+}
+
+static bool test_interlaced_text(bool wide, bool graphics512)
+{
+    partner_gdp_test_shim emu;
+    configure_beam(emu, wide);
+    if (!graphics512) emu.write_port(0x30, 0);
+    display frame;
+    const int x = wide ? 97 : 135;
+    const auto ir1 = emu.get_avdc().ir[1];
+    if (!advance_fields(emu, 3)) return false;
+    write_ir(emu, 1, ir1 | 0x80);
+    int last = -1;
+    for (int field = 0; field < 3; ++field) {
+        if (!advance_fields(emu, field ? 1 : 3)) return false;
+        emu.render_to(frame);
+        int parity[2] = {};
+        for (int y = 0; y < display::FB_H; ++y) {
+            const auto *line = frame.data() + display::FB_W * y;
+            if (line[x]) ++parity[y & 1];
+            if (y >= 56 && y < 568 && !line[17]) {
+                std::puts("FAIL text interlace blanked a graphics scan line");
+                return false;
+            }
+        }
+        const int lit = parity[1] != 0;
+        if (parity[lit] != 286 || parity[1 - lit] || last == lit) {
+            std::printf("FAIL interlace %d columns, %d graphics lines: even=%d odd=%d\n",
+                        wide ? 132 : 80, graphics512 ? 512 : 256, parity[0], parity[1]);
+            return false;
+        }
+        last = lit;
+    }
+    write_ir(emu, 1, ir1);
+    if (!advance_fields(emu, 3)) return false;
+    emu.render_to(frame);
+    for (int y = 26; y < 598; ++y) {
+        if (!frame.data()[display::FB_W * y + x]) {
+            std::puts("FAIL interlace persisted after clearing IR1 bit 7");
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool test_live_split_screen()
+{
+    partner_gdp_test_shim emu;
+    configure_beam(emu, false);
+    write_ir(emu, 0, 0x50); // double modes controlled by splits
+    write_ir(emu, 2, 0x0D); // sequential
+    write_ir(emu, 12, 1);
+    write_ir(emu, 13, 3);
+    write_ir(emu, 14, 0x80); // double top, bottom, normal
+    emu.write_port(0x3A, 0);
+    emu.write_port(0x3B, 1);
+    emu.write_port(0x3E, 0);
+    emu.write_port(0x3F, 0xC2); // SSR2=0200, both automatic splits
+    auto &a = emu.mutable_avdc();
+    std::memset(a.vram, ' ', sizeof(a.vram));
+    std::memset(a.glyph_rom['!'], 0, 11);
+    a.glyph_rom['!'][0] = 0x80;
+    a.glyph_rom['"'][10] = 0x80;
+    a.vram[0x100 + 10] = '!';
+    a.vram[0x200 + 20] = '!';
+    a.vram[0x200 + 21] = '!'; // ignored by CMAC in double width
+    a.vram[0x200 + 80 + 20] = '"';
+    a.vram[0x200 + 160 + 30] = '!';
+    if (!advance_fields(emu, 3)) return false;
+    display frame;
+    emu.render_to(frame);
+    const auto dot = [&](int x, int row, int scan) {
+        return frame.data()[display::FB_W * (26 + 22 * row + 2 * scan) + x];
+    };
+    if (!dot(135, 0, 0) || !dot(270, 1, 0) || !dot(270, 1, 1) ||
+        dot(270, 1, 2) || dot(284, 1, 0) || dot(270, 2, 8) ||
+        !dot(270, 2, 9) || !dot(270, 2, 10) || !dot(405, 3, 0) ||
+        !dot(270, 4, 0) || !dot(284, 4, 0) || dot(270, 4, 1)) {
+        std::puts("FAIL split screen address or double-height glyph");
+        return false;
+    }
+    return true;
+}
+
+static bool test_scrolled_table_rows()
+{
+    partner_gdp_test_shim emu;
+    configure_beam(emu, false);
+    write_ir(emu, 12, 0x81);
+    write_ir(emu, 13, 0x82);
+    write_ir(emu, 14, 3);
+    auto &a = emu.mutable_avdc();
+    // Mark the first visible scan of each source row with a distinct dot.
+    // The fixed footer consumes the entry after the incoming partial row.
+    for (int row = 1; row <= 4; ++row) {
+        const int code = 0x30 + row;
+        a.vram[0x100 + row * 80 + 10] = code;
+        std::memset(a.glyph_rom[code], 0, 11);
+        a.glyph_rom[code][row == 1 ? 3 : 0] = 0x80 >> (row - 1);
+    }
+    display frame;
+    const auto dot = [&](int x, int y) { return frame.data()[y * display::FB_W + x]; };
+    if (!advance_fields(emu, 3)) return false;
+    emu.render_to(frame);
+    if (!dot(135, 48) || dot(135, 50) || !dot(137, 64) || !dot(138, 86) ||
+        dot(138, 88) || !dot(140, 92) || dot(138, 92)) {
+        std::puts("FAIL scrolled table row selection");
+        return false;
+    }
+    write_ir(emu, 11, 0xC0); // force LA=0 on both partial rows
+    if (!advance_fields(emu, 3)) return false;
+    emu.render_to(frame);
+    if (dot(135, 48) || !dot(138, 90) || !dot(140, 92)) {
+        std::puts("FAIL line-address reset on partial rows");
+        return false;
+    }
+    return true;
+}
+
+static bool test_row_buffer_scanout()
+{
+    for (int mode = 0; mode < 4; ++mode) {
+        partner_gdp_test_shim emu;
+        configure_beam(emu, false);
+        write_ir(emu, 0, 0xD0 | mode);
+        if (!advance_fields(emu, 3)) return false;
+        auto &a = emu.mutable_avdc();
+        // Change a cell after its first scan has entered the CMAC.
+        for (int i = 0; i < 256 && a.raster_char != 20; ++i) emu.tick();
+        if (a.raster_char != 20 || a.raster_line) return false;
+        a.vram[0x100 + 10] = ' ';
+        if (!advance_fields(emu, 1)) return false;
+        display frame;
+        emu.render_to(frame);
+        int lit = 0;
+        for (int y = 26; y < 48; ++y)
+            lit += frame.data()[y * display::FB_W + 135] != 0;
+        // Eleven lines remain from the other field. Only a DMA row
+        // retains all eleven original codes in the newly completed field.
+        if (lit != (mode == SCN2674_ROW_BUFFER ? 22 : 12)) {
+            std::printf("FAIL buffer mode %d lit %d lines\n", mode, lit);
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool test_monitor_porches(bool wide)
+{
+    partner_gdp_test_shim emu;
+    configure_beam(emu, wide);
+    display frame;
+    const auto pixel = [&](int x, int y) { return frame.data()[y * display::FB_W + x]; };
+    const int start = wide ? 17 + 10 * 8 : 135;
+    const int shift = wide ? -32 : 54;
+    if (!advance_fields(emu, 3)) return false;
+    emu.render_to(frame);
+    if (!pixel(start, 26) || pixel(start, 25) || pixel(start - 1, 26) ||
+        !pixel(17, 56) || pixel(17, 55) || !pixel(17, 567) || pixel(17, 568)) {
+        std::printf("FAIL nominal scanout (%d columns)\n", wide ? 132 : 80);
+        return false;
+    }
+
+    // Move HSYNC by four CCLK. Exchange four lines of VBP for VFP,
+    // keeping both periods constant. Wait through the new vertical porch.
+    write_ir(emu, 2, wide ? 0xBE : 0x8E);
+    write_ir(emu, 3, 0x23);
+    if (!advance_fields(emu, 3)) return false;
+    emu.render_to(frame);
+    if (!pixel(start + shift, 18) || pixel(start + shift, 17) ||
+        pixel(start, 26) || !pixel(17, 56) || pixel(17, 55)) {
+        std::printf("FAIL shifted scanout (%d columns)\n", wide ? 132 : 80);
+        return false;
+    }
+
+    // Four more VFP lines miss the ACLL pulse. The AVDC has to
+    // wait a whole field while both graphics fields keep scanning.
+    write_ir(emu, 3, 0x43);
+    const auto before = emu.get_tick_count();
+    if (!advance_fields(emu, 1)) return false;
+    emu.render_to(frame);
+    if (emu.get_tick_count() - before != 625 * 256 ||
+        pixel(start + shift, 18) == pixel(start + shift, 19) ||
+        !pixel(17, 56) || !pixel(17, 57)) {
+        std::puts("FAIL vertical front porch did not wait for the next ACLL pulse");
+        return false;
+    }
+    return true;
+}
+
+static bool test_common_monitor_timebase()
+{
+    // Two custom 90-column modes. Unlike the BIOS pair, column 10
+    // reaches the connector at exactly the same instant in both:
+    // (8+19+3+10)*8/16 MHz = (16+19+3+10)*10/24 MHz = 20 us.
+    for (bool fast : {false, true}) {
+        partner_gdp_test_shim emu;
+        configure_beam(emu, false);
+        emu.write_port(0x32, fast ? 0x84 : 0x44);
+        write_ir(emu, 1, fast ? 43 : 46);
+        write_ir(emu, 2, fast ? 0xBD : 0x9D);
+        write_ir(emu, 4, 19); // 20 rows, same vertical back porch
+        write_ir(emu, 5, 89);
+        if (!advance_fields(emu, 3)) return false;
+        display frame;
+        emu.render_to(frame);
+        const auto *line = frame.data() + display::FB_W * 26;
+        const auto crop = emu.get_graphics_window();
+        if (!line[129] || line[128] || line[-display::FB_W + 129] ||
+            crop.x != 17 || crop.y != 56 || crop.height != 512 || crop.row_step != 1) {
+            std::puts("FAIL monitor position changed with divider or clock source");
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool test_graphics_without_text_clock()
+{
+    partner_gdp_test_shim emu;
+    emu.reset();
+    auto &ef = emu.mutable_ef9367();
+    ef.fb[0][0] = 1;
+    ef.fb[0][256 * 128 - 1] = 0x80;
+    for (int i = 0; i < 165000; ++i) emu.tick();
+    display frame;
+    emu.render_to(frame);
+    const auto crop = emu.get_graphics_window();
+    if (crop.height != 256 || crop.row_step != 2 || frame_pixels(frame) != 4 ||
+        !frame.data()[56 * display::FB_W + 17] ||
+        !frame.data()[567 * display::FB_W + 1040]) {
+        std::puts("FAIL independent non-interlaced EF video");
+        return false;
+    }
+    return true;
+}
+
+static bool test_midfield_scanout()
+{
+    partner_gdp_test_shim emu;
+    configure_beam(emu, false);
+    if (!advance_fields(emu, 3)) return false;
+    const auto &a = emu.get_avdc();
+    for (int i = 0; i < 40000 && (a.raster_line != 100 || a.raster_char != 20); ++i)
+        emu.tick();
+    if (a.raster_line != 100 || a.raster_char != 20) return false;
+    // The first stroke and the first EF word have already gone out. Change
+    // HBP before the next HSYNC and switch to the empty graphics bank.
+    write_ir(emu, 2, 0x8E);
+    emu.write_port(0x30, 0x19);
+    if (!advance_fields(emu, 1)) return false;
+    display frame;
+    emu.render_to(frame);
+    const auto pixel = [&](int x, int y) { return frame.data()[y * display::FB_W + x]; };
+    if (!pixel(135, 227) || pixel(189, 227) || pixel(135, 229) || !pixel(189, 229) ||
+        !pixel(17, 227) || pixel(17, 229)) {
+        std::puts("FAIL mid-field porch or graphics bank change");
+        return false;
+    }
+    // Mutating the source cannot repaint a completed field.
+    std::memset(emu.mutable_avdc().glyph_rom[0x21], 0, 11);
+    emu.render_to(frame);
+    if (!pixel(135, 227) || !pixel(189, 229)) return false;
+    if (!advance_fields(emu, 3)) return false;
+    emu.render_to(frame);
+    if (frame_pixels(frame)) {
+        std::puts("FAIL previous video survived the next field");
+        return false;
+    }
+    return true;
+}
+
+static bool test_scanout_sync_and_clipping()
+{
+    partner_gdp_test_shim emu;
+    configure_beam(emu, false);
+    // Use linear addressing and composite sync. Moving HBP left by four
+    // characters hides column zero and puts column four at the left edge.
+    write_ir(emu, 0, 0xD4);
+    write_ir(emu, 2, 0x0C);
+    emu.write_port(0x3A, 0);
+    emu.write_port(0x3B, 1);
+    auto &a = emu.mutable_avdc();
+    a.vram[0x100] = a.vram[0x104] = 0x21;
+    display frame;
+    if (!advance_fields(emu, 3)) return false;
+    emu.render_to(frame);
+    const auto *line = frame.data() + 26 * display::FB_W;
+    if (!line[0] || !line[81] || line[display::FB_W - 54]) {
+        std::puts("FAIL composite sync or clipping at the monitor edge");
+        return false;
+    }
+    emu.write_port(0x39, 0x28); // BLANK text, keep sync running
+    if (!advance_fields(emu, 3)) return false;
+    emu.render_to(frame);
+    if (frame_pixels(frame) != 512) {
+        std::puts("FAIL AVDC blanking affected the EF plane");
+        return false;
+    }
+    write_ir(emu, 5, 0xFF); // active count exceeds Htotal, no HSYNC
+    if (!advance_fields(emu, 3)) return false;
+    emu.render_to(frame);
+    if (frame_pixels(frame) != 512) {
+        std::puts("FAIL AVDC sync loss interrupted independent EF video");
+        return false;
+    }
+    write_ir(emu, 5, 0x4F);
+    emu.write_port(0x39, 0x2D);
+    if (!advance_fields(emu, 3)) return false;
+    emu.render_to(frame);
+    if (!frame.data()[26 * display::FB_W]) {
+        std::puts("FAIL monitor did not lock again");
+        return false;
+    }
+    return true;
+}
+
 int main()
 {
+    for (bool wide : {false, true})
+        for (bool graphics512 : {false, true})
+            if (!test_interlaced_text(wide, graphics512)) return 1;
+    if (!test_live_split_screen() || !test_scrolled_table_rows() ||
+        !test_row_buffer_scanout()) return 1;
+    if (!test_common_monitor_timebase() || !test_graphics_without_text_clock() ||
+        !test_monitor_porches(false) || !test_monitor_porches(true) ||
+        !test_midfield_scanout() || !test_scanout_sync_and_clipping())
+        return 1;
     if (!test_sparse_ef_render_signature())
         return 1;
     if (!test_text_and_graphics_centered())

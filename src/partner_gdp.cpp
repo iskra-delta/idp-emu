@@ -1,17 +1,12 @@
 #include "partner_gdp.hpp"
-#include "gui/display.hpp"
+#include "gdp_monitor.hpp"
 #include "ef9367_font.hpp"
 #include "scn2674_font.hpp"
 #include <algorithm>
-#include <bit>
-#include <chrono>
 #include <cctype>
-#include <cmath>
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
-#include <vector>
 
 namespace {
 constexpr uint8_t EF9367_CMD_PORT = 0x20;
@@ -82,8 +77,8 @@ static inline uint8_t avdc_dots_per_character(uint8_t pio_b) {
 static inline uint32_t avdc_dot_clock_hz(uint8_t pio_b) {
     /* Port 32h (PIO B) bit 7 is the "24 / 16 MHz text video clock" (Partner
        user manual, Appendix D): 16 MHz for 80 columns, 24 MHz for 132.  With
-       the firmware's AVDC timing both give a 63 us line and a 50 Hz frame
-       (Appendix A): 112 x 9 dots at 16 MHz, 190 x 8 dots at 24 MHz. */
+       the firmware's AVDC timing give free-running lines just under
+       64 us. CLKEN supplies the remaining delay to match GDPSYNC. */
     return (pio_b & 0x80u) ? 24000000u : 16000000u;
 }
 
@@ -193,8 +188,275 @@ static inline void gdp_pio_write(z80pio_t* pio, uint8_t port, uint8_t data,
 }
 }
 
+// GDP board, sheets 3, 5, 8, 10, 12 and 14. The 24 MHz graphics
+// oscillator is independent of the gated CMAC/AVDC clock.
+struct partner_gdp::scanout {
+    gdp_monitor monitor;
+    static constexpr int cmac_latency = 3;
+    static constexpr int dot_width(uint8_t ctl) { return (ctl & 0x80) ? 2 : 3; }
+    static constexpr int word_period = 32; // 16 HCK, in 48 MHz units
+    static constexpr int rc_delay = 1056; // R27 * CK50 = 220 ohm * 100 nF
+    int64_t time = 0, sync_edge = 0;
+    bool sync = false, vsync = false, hold = false, carry = false;
+    int dot_phase = 0, pipeline_index = 0;
+    std::array<gdp_monitor::video, cmac_latency> pipeline{};
+
+    void reset_text() {
+        hold = carry = false;
+        dot_phase = pipeline_index = 0;
+        pipeline = {};
+    }
+
+    void reset() {
+        monitor.reset();
+        reset_text();
+        time = sync_edge = 0;
+        sync = vsync = false;
+    }
+
+    static gdp_monitor::palette tint(uint8_t ctl) {
+        gdp_monitor::palette p;
+        if (ctl & 4) p.bg = ctl & 16 ? 0.18f : 0.0f;
+        else {
+            p.g = ctl & 16 ? 0.92f : 0.12f;
+            p.b = ctl & 8 ? 0.92f : 0.12f;
+        }
+        return p;
+    }
+
+    static uint16_t row_entry(const scn2674_t &a, int row) {
+        const int p = (a.start2_addr_start + 2 * row) & 0x3FFF;
+        return a.vram[p] | (a.vram[(p + 1) & 0x3FFF] << 8);
+    }
+
+    // Unclocked debugger views walk the same source rows and split
+    // boundaries as the controller. Live scanout takes its address from MAC.
+    struct preview {
+        uint16_t addr;
+        uint8_t mode = 0;
+
+        void advance(const scn2674_t &a, scn2674_scanline_t pos, int line) {
+            if (pos.row_start) {
+                mode = scn2674_row_mode(&a, pos.row);
+                if (a.use_row_table) {
+                    const uint16_t entry = row_entry(a, pos.row);
+                    addr = entry & 0x3FFF;
+                    if (a.double_height_width_enabled) mode = entry >> 14;
+                    return;
+                }
+                if ((a.split_use_screen2[0] && pos.row == a.split_register[0]) ||
+                    (a.split_use_screen2[1] &&
+                     line == (a.split_register[1] + 1) * a.scanlines_per_field_row)) {
+                    addr = a.start2_addr;
+                    return;
+                }
+            }
+            if (line && (a.gfx_enabled || pos.row_start))
+                addr = scn2674_display_address_from(&a, addr, a.chars_per_row);
+        }
+    };
+
+    // Sample the character ROM or writable glyph RAM now. A CPU write after
+    // this CCLK must not change a dot already in the CMAC pipeline.
+    static gdp_monitor::video fetch_cell(const scn2674_t &a, uint8_t ctl,
+                                         uint8_t ch, uint8_t attr, int scan, int line,
+                                         uint8_t mode, bool cursor, bool &previous_dot) {
+        gdp_monitor::video v;
+        // IC26 latches LA0..3, so both fields use the same glyph rows.
+        // Approximate the observed CRT persistence with one field of text.
+        v.single_field = a.interlace_enabled && !a.interlace_sync_and_video;
+        v.odd = a.odd_field;
+        v.warning = (ctl & 4) && (attr & 0xC0);
+        const int width = avdc_dots_per_character(ctl);
+        const int scale = dot_width(ctl) * (mode ? 2 : 1);
+        const bool udg = !a.gfx_enabled && (attr & 4);
+
+        unsigned bits = 0;
+        if (udg) {
+            // Partner UDG bit 0 is leftmost. The ninth dot repeats bit 0,
+            // and the fixed one-dot stretch stays inside the cell.
+            bits = a.vram[AVDC_UDG_BASE + (ch & 0x7F) * 16 + (line & 15)];
+            if (bits & 1) bits |= 0x300;
+            bits |= bits << 1;
+            previous_dot = false;
+        } else {
+            const uint8_t src = a.gfx_enabled ? ch :
+                (line < 11 ? a.glyph_rom[ch][line] : 0);
+            if (src) {
+                for (int i = 0; i < 8; ++i)
+                    if (src & (0x80 >> i)) bits |= 1u << i;
+                if (a.gfx_enabled && (src & 1)) bits |= 0x300;
+            }
+            const bool last = (bits >> (width - 1)) & 1;
+            if (ctl & 1) bits |= (bits << 1) | unsigned(previous_dot);
+            previous_dot = (ctl & 1) && last;
+        }
+        if ((attr & 2) && scan == a.underline_line) bits = 0x3FF;
+        if ((ctl & 0x0C) == 0x0C) bits = 0; // monochrome ABLANK
+        if (!bits && !cursor && !(attr & 0xE0) && !(ctl & 0x10)) return v;
+        v.count = uint8_t(width);
+        v.spacing = uint8_t(scale);
+        v.dots = uint16_t(bits);
+        v.color = !(ctl & 4);
+        v.fg = (attr & 0x10) ? gdp_monitor::bright : gdp_monitor::normal;
+        v.bg = (ctl & 0x10) ? gdp_monitor::dark : gdp_monitor::black;
+        if (attr & 0x20) {
+            if (!v.color && !v.bg) {
+                v.bg = (attr & 0x10) ? gdp_monitor::normal : gdp_monitor::dark;
+                v.fg = gdp_monitor::black;
+            } else {
+                std::swap(v.fg, v.bg);
+            }
+        }
+        if (attr & 1) {
+            const auto blink = a.character_blink_on ? gdp_monitor::bright : gdp_monitor::normal;
+            if (v.fg) v.fg = blink;
+            if (v.bg) v.bg = blink;
+        }
+        if (cursor) std::swap(v.fg, v.bg);
+        if (v.color) {
+            v.rgb_fg = 0xF0 | ((attr & 0x10) >> 2) | ((ctl >> 3) & 3);
+            v.rgb_bg = ((attr & 0x80) >> 5) | ((attr & 0x20) >> 4) | ((attr & 0x40) >> 6);
+            if (cursor) {
+                v.rgb_fg = ctl & 2 ? 0xFF : v.rgb_fg ^ 15;
+                v.rgb_bg = ctl & 2 ? 0xFF : v.rgb_bg ^ 15;
+            }
+        }
+        return v;
+    }
+
+    gdp_monitor::video character(const scn2674_t &a, uint64_t pins, uint8_t ctl) {
+        if (pins & SCN2674_BLANK) {
+            carry = false;
+            return {};
+        }
+        const auto col = a.raster_char;
+        if ((pins & SCN2674_DOUBLE_WIDTH) && (col & 1)) return {};
+        const bool buffered = a.buffer_mode == SCN2674_ROW_BUFFER;
+        const uint8_t ch = buffered ? a.row_chars[col] : a.vram[a.memory_addr];
+        const uint8_t attr = buffered ? a.row_attrs[col] : a.attr_vram[a.memory_addr];
+        return fetch_cell(a, ctl, ch, attr, a.current_scan, a.current_line_address,
+                          a.current_double_mode, pins & SCN2674_CURSOR, carry);
+    }
+
+    // One CPU tick covers twelve 48 MHz periods. Retain the time of each
+    // edge within the tick so a non-integral CCLK never jitters by a CPU tick.
+    uint64_t tick(const ef9367_t &ef, uint64_t ef_pins,
+                  scn2674_t &a, uint64_t pins, uint8_t ctl) {
+        time += 12;
+        const int64_t ck = time - ef.ck_phase * 4;
+        // Sheet 12, GDPSYNC selected at SH11. The RC separator
+        // rejects line pulses and bridges the gaps in broad sync. Use
+        // one time constant for either Schmitt transition. Preserve the
+        // original leading-edge times when forwarding pulses to the CRT.
+        const bool pulse = ef_pins & EF9367_SYNC;
+        const bool sync_start = pulse && !sync;
+        if (pulse != sync) {
+            if (!pulse && !vsync) monitor.horizontal_sync(sync_edge);
+            sync_edge = ck;
+            sync = pulse;
+        }
+        if (sync != vsync && time - sync_edge >= rc_delay) {
+            vsync = sync;
+            if (vsync) monitor.vertical_sync(sync_edge, tint(ctl));
+        }
+
+        // IC67/69 shift one previously fetched word onto GVID. Only
+        // the EF address generator chooses which RAM row and column.
+        if (ef.ck_phase < 3 && !(ef_pins & EF9367_BLANK)) {
+            const int line = ef.scan_ctr / EF9367_LINE_CK - ef9367_first_line(&ef);
+            const int word = ef.scan_ctr % EF9367_LINE_CK - EF9367_FETCH_CK;
+            const int row = ef9367_display_row(&ef, 2 * line + ef.odd_field);
+            const uint8_t *p = ef.fb[ef.read_bank & 1] + row * 128 + 2 * word;
+            monitor.graphics(ck + word_period, uint16_t(p[0] | (p[1] << 8)));
+        }
+
+        // IC1 sets CLKEN low on AHSYNC. GDPSYNC clears the latch,
+        // releasing DCLK. The character divider freezes along with DCLK.
+        int elapsed = 12;
+        if (hold) {
+            if (!sync_start) return pins;
+            hold = false;
+            elapsed = int(time - ck);
+        }
+        const int spacing = dot_width(ctl);
+        const int phase = dot_phase + elapsed;
+        dot_phase = phase % spacing;
+        a.cclk_dot_phase += phase / spacing;
+        if (a.cclk_dot_phase < a.dots_per_character) {
+            if (bool(pins & SCN2674_IRQ) != bool(a.irq_status & 0x1F))
+                return scn2674_sample_pins(&a, avdc_bus_idle());
+            return pins;
+        }
+        a.cclk_dot_phase -= a.dots_per_character;
+        const int64_t edge = time - a.cclk_dot_phase * spacing - dot_phase;
+        const auto input = avdc_bus_idle() | (vsync ? 0 : SCN2674_ACLL_LOW);
+        const auto output = scn2674_tick_cclk(&a, input);
+        // Partner compatibility: CP/M leaves the table running. Rearm its
+        // programmed origin once at retrace, so the AVDC owns every fetch
+        // and any subsequent software write can still redirect the table.
+        if (a.use_row_table && (output & SCN2674_VBLANK) && !(pins & SCN2674_VBLANK))
+            a.start2_addr = a.start2_addr_start;
+        if ((output & SCN2674_HSYNC) && !(pins & SCN2674_HSYNC)) {
+            if (!sync || (sync_start && edge < ck)) {
+                hold = !sync_start;
+                const int residual = hold ? 0 : int(time - ck);
+                dot_phase = residual % spacing;
+                a.cclk_dot_phase = residual / spacing;
+            }
+        }
+
+        // Advance video and blanking through three real CCLK stages.
+        auto &slot = pipeline[pipeline_index];
+        if (slot.count || slot.warning) monitor.text(edge, slot);
+        slot = character(a, output, ctl);
+        pipeline_index = (pipeline_index + 1) % cmac_latency;
+        return output;
+    }
+
+    // Debugger inspection of a stopped, unclocked board (e.g. MCP set_port
+    // immediately after reset). There is no completed field to present yet.
+    void snapshot(const scn2674_t &a, const ef9367_t &ef, uint8_t ctl) {
+        monitor.begin_snapshot(tint(ctl));
+        if (!(ef.cr1 & 4)) {
+            for (int i = 0; i < 512; ++i) {
+                const auto *p = ef.fb[ef.read_bank & 1] + ef9367_display_row(&ef, i) * 128;
+                for (int x = 0; x < 1024; x += 16, p += 2)
+                    monitor.snapshot_word((display::FB_W - 1024) / 2 + x,
+                        (display::FB_H - 512) / 2 + i, uint16_t(p[0] | (p[1] << 8)));
+            }
+        }
+        const int width = avdc_dots_per_character(ctl) * dot_width(ctl);
+        const int lines = a.scanlines_per_field_row;
+        const int left = display::FB_W - (a.chars_per_row * width + 1) / 2;
+        const int top = display::FB_H / 2 - a.rows_per_screen * lines;
+        preview view{a.start1_addr};
+        for (int line = 0; line < a.rows_per_screen * lines; ++line) {
+            const auto pos = scn2674_scanline(&a, line);
+            view.advance(a, pos, line);
+            const auto glyph = scn2674_line_address(&a, pos, view.mode, a.odd_field);
+            bool last = false;
+            for (int col = 0; col < a.chars_per_row; col += view.mode ? 2 : 1) {
+                const auto addr = scn2674_display_address_from(&a, view.addr, col);
+                const bool cursor = a.cursor_enabled && a.cursor_blink_on &&
+                    addr == a.cursor_addr && pos.scan >= a.cursor_first_line &&
+                    pos.scan <= a.cursor_last_line;
+                const auto sample = fetch_cell(a, ctl, a.vram[addr], a.attr_vram[addr],
+                    pos.scan, glyph, view.mode, cursor, last);
+                const int y = top + line * 2;
+                if (!sample.single_field || !sample.odd)
+                    monitor.snapshot_text(left + col * width, y, sample);
+                if (!sample.single_field || sample.odd)
+                    monitor.snapshot_text(left + col * width, y + 1, sample);
+            }
+        }
+    }
+};
+
+partner_gdp::~partner_gdp() = default;
+
 partner_gdp::partner_gdp(const std::string &rtc_nvram_path)
-    : partner(rtc_nvram_path)
+    : partner(rtc_nvram_path), video_(std::make_unique<scanout>())
 {
     set_sio_port_lock(sio_port_id::sio1_a, true, "Internal GDP keyboard (fixed)");
     sio_device_config squid;
@@ -236,11 +498,7 @@ void partner_gdp::reset()
     avdc_char_nonspace_wr_cnt_ = 0;
     avdc_char_hist_.fill(0);
     gdp_scroll_ = 0;
-    avdc_takeover_ = false;
-    avdc_rowtbl_base_cache_ = 0;
-    avdc_rowtbl_base_cache_valid_ = false;
-    avdc_rowtbl_be_cache_ = false;
-    avdc_rowtbl_bias_cache_ = 0;
+    video_->reset();
     key_fifo_.clear();
     keyboard_.reset();
     avdc_pins_ = scn2674_sample_pins(&avdc_, avdc_bus_idle());
@@ -327,7 +585,7 @@ void partner_gdp::tick()
     const bool previous_avdc_irq = (avdc_pins_ & SCN2674_IRQ) != 0;
     const bool previous_blank = (avdc_pins_ & SCN2674_BLANK) != 0;
     const bool previous_last_line = (avdc_pins_ & SCN2674_LAST_LINE) != 0;
-    avdc_pins_ = scn2674_tick_idle(&avdc_, avdc_bus_idle(), avdc_pins_);
+    avdc_pins_ = video_->tick(ef9367_, ef9367_pins_, avdc_, avdc_pins_, text_ctl);
     const bool current_avdc_irq = (avdc_pins_ & SCN2674_IRQ) != 0;
     const bool current_blank = (avdc_pins_ & SCN2674_BLANK) != 0;
     /* GDP sheet 11/14: IC26 (74S374) samples multiplexed DADD13/LL on
@@ -358,896 +616,33 @@ uint64_t partner_gdp::clock_expansion_daisy_chain(uint64_t bus_pins)
     return z80pio_daisychain(&gdp_video_pio_, bus_pins);
 }
 
+partner_gdp::graphics_window partner_gdp::get_graphics_window() const
+{
+    // Use the first word of the captured field, including zero words.
+    // During blanking there may be no graphics samples to crop to.
+    constexpr int width = 1024;
+    const int height = 2 * ef9367_active_lines(&ef9367_);
+    const int step = ef9367_.mode_512_lines ? 1 : 2;
+    int x = video_->monitor.graphics_x(), y = video_->monitor.graphics_y();
+    if (x == display::FB_W) x = (display::FB_W - width) / 2;
+    if (y == display::FB_H) y = (display::FB_H - height) / 2;
+    return {std::clamp(x, 0, display::FB_W - width),
+            std::clamp(y, 0, display::FB_H - height), width, height / step, step};
+}
+
 void partner_gdp::render_to(display &disp)
 {
-    disp.set_content_origin(0, 0);
-    disp.set_content_area(display::FB_W, display::FB_H);
-    disp.set_preserve_aspect(true);
-    disp.clear();
-    int ef_on_pixels = 0;
-    int avdc_pixels = 0;
-    const bool serial_boot_text_available =
-        (raw_serial_.find("CP/M V3.0 Loader") != std::string::npos);
-
-    // 1) GDP boot plane (EF9367):
-    // Partner GDP composes graphics in a 1080x624 visible raster where the
-    // 1024x512 EF plane is centered.  The AVDC text area is centered in the
-    // same raster (below), so the EF plane sits in the middle of the text
-    // area, as on a real Partner (IDP-104).  The width is the 80-column text line
-    // (80 x 9 dots at 16 MHz = 1080 periods of 24 MHz).  Map that "full
-    // raster" into our display.
-    constexpr int FULL_W = 1080;
-    constexpr int FULL_H = 624;
-    constexpr int GFX_W = 1024;
-    constexpr int GFX_H = 512;
-    constexpr int GFX_OFF_X = (FULL_W - GFX_W) / 2; // 28
-    constexpr int GFX_OFF_Y = (FULL_H - GFX_H) / 2; // 56
-
-    const uint8_t text_ctl = Z80PIO_GET_PB(gdp_video_pio_pins_);
-    /* Port 32h (GDP PIO B) bit 0 is "dot stretch" (Partner user manual,
-       Appendix D).  It widens every lit dot by
-       one dot on all scan lines; the firmware sets it for 80 columns (65h)
-       and clears it for 132 columns (C4h). */
-    const bool text_dot_stretch = (text_ctl & 0x01u) != 0;
-    const bool text_cursor_mode = (text_ctl & 0x02u) != 0;
-    /* SCB2675 M/C is active high for monochrome operation. */
-    const bool text_color_mode = (text_ctl & 0x04u) == 0;
-    const bool indexed_text_output =
-        text_color_mode && (disp.get_phosphor_type() == display::phosphor_type::color);
-    const bool text_b3 = (text_ctl & 0x08u) != 0; // mono: ABLANK, color: blue fg
-    const bool text_b4 = (text_ctl & 0x10u) != 0; // mono: light BKGND, color: green fg
-    const int text_dots_per_char = (int)avdc_dots_per_character(text_ctl);
-    const uint32_t text_dot_clock = avdc_dot_clock_hz(text_ctl);
-
-    // Feed CMAC global color/mono controls into monitor shader palette.
-    float fg_r = 0.92f, fg_g = 0.94f, fg_b = 0.96f;
-    float bg_r = 0.00f, bg_g = 0.00f, bg_b = 0.00f;
-    bool reverse_video = false;
-    bool force_background = false;
-    if (text_color_mode) {
-        // In color mode, these lines directly select blue/green foreground channels.
-        fg_r = 0.92f;
-        fg_g = text_b4 ? 0.92f : 0.12f;
-        fg_b = text_b3 ? 0.92f : 0.12f;
-    } else {
-        bg_r = bg_g = bg_b = text_b4 ? 0.18f : 0.0f;
+    const auto ctl = get_gdp_pio_port_b();
+    if (!video_->time)
+        video_->snapshot(avdc_, ef9367_, ctl);
+    video_->monitor.present(disp);
+    if (render_trace_enabled()) {
+        std::fprintf(stderr, "[render-avdc] field=%u line=%u char=%u ef_ck=%u hold=%d "
+                     "hfp=%u hbp=%u vfp=%u vbp=%u\n",
+                     avdc_.field_count, avdc_.raster_line, avdc_.raster_char,
+                     ef9367_.scan_ctr, video_->hold, avdc_.hfront_porch, avdc_.hback_porch,
+                     avdc_.vfront_porch, avdc_.vback_porch);
     }
-    disp.set_text_palette_rgb(
-        fg_r, fg_g, fg_b,
-        bg_r, bg_g, bg_b,
-        reverse_video, force_background);
-
-    const auto map_full_to_disp = [](int fx, int fy, int &dx, int &dy) {
-        dx = (fx * display::FB_W) / FULL_W;
-        dy = (fy * display::FB_H) / FULL_H;
-    };
-
-    // The four intensities of the monochrome picture are two-bit levels on the
-    // real machine: black 0, dark green 1, regular green 2, light green 3.
-    // They must stay BELOW 240: the flat and color shader paths treat
-    // framebuffer codes >= 240 as RGBI color indices (0xF0..0xFF).  The gaps
-    // keep them visually distinct on every monitor type.
-    constexpr int MONO_BLACK = 0;
-    constexpr int MONO_DARK = 88;
-    constexpr int MONO_STD = 168;
-    constexpr int MONO_HI = 232;
-
-    // Lit GDP pixels are regular green.
-    if ((ef9367_.cr1 & 0x04u) == 0u) {
-        const uint8_t *ef_page = ef9367_.fb[ef9367_.read_bank & 1u];
-        for (int y = 0; y < 512; y++) {
-            const int src_y = ef9367_display_row(&ef9367_, y);
-            const uint8_t *src = ef_page + (size_t)src_y * (1024u / 8u);
-            for (int byte_x = 0; byte_x < 1024 / 8; ++byte_x) {
-                uint8_t bits = src[byte_x];
-                while (bits != 0u) {
-                    const int bit = std::countr_zero((unsigned)bits);
-                    const int x = byte_x * 8 + bit;
-                    const int fx = GFX_OFF_X + x;
-                    const int fy = GFX_OFF_Y + y;
-                    int dx = 0;
-                    int dy = 0;
-                    map_full_to_disp(fx, fy, dx, dy);
-                    disp.set_level_pixel(dx, dy, (uint8_t)MONO_STD);
-                    ef_on_pixels++;
-                    bits &= (uint8_t)(bits - 1u);
-                }
-            }
-        }
-    }
-
-    // Where a lit GDP pixel lies under a character, it adds level 2 to the
-    // level of the text or background with a logical OR: black turns regular
-    // green, dark green turns light green, and regular and light green stay as
-    // they are (IDP-115).
-    std::vector<uint8_t> gdp_plane;
-    if (ef_on_pixels > 0) {
-        gdp_plane.assign(disp.data(), disp.data() + display::FB_W * display::FB_H);
-    }
-    const auto gdp_pixel_lit = [&](int x, int y) {
-        return !gdp_plane.empty() && x >= 0 && x < display::FB_W && y >= 0 &&
-            y < display::FB_H && gdp_plane[(size_t)y * display::FB_W + x] != 0u;
-    };
-    const auto mono_level_over = [&](int level, int x, int y) {
-        if (!gdp_pixel_lit(x, y)) {
-            return level;
-        }
-        return level == MONO_DARK || level == MONO_HI ? MONO_HI : MONO_STD;
-    };
-    // Part of a lit text dot on a background that is not drawn: black, or the
-    // GDP pixel.  Dots that share a pixel add up to the full level, no more.
-    const auto add_mono_text = [&](int level, int x, int y, double coverage) {
-        if (y < 0 || y >= display::FB_H) {
-            return;
-        }
-        const int below = gdp_pixel_lit(x, y) ? MONO_STD : MONO_BLACK;
-        const int part = (int)std::lround(
-            (double)(mono_level_over(level, x, y) - below) * coverage);
-        const int old = disp.data()[(size_t)y * display::FB_W + x];
-        if (part > 0 && old < MONO_HI) {
-            disp.set_level_pixel(x, y, (uint8_t)std::min(old + part, MONO_HI));
-        }
-    };
-
-    // 2) AVDC text plane:
-    // The BIOS's AVDC text is 26 rows of 11 scan lines, shown doubled
-    // vertically (572 lines), and centered vertically in the 624-line
-    // raster like the EF plane.  On a real Partner TEST.COM on the games
-    // disk frames the graphics with a border of E characters on all 26 rows
-    // and leaves equal gaps above and below them (IDP-104).  Horizontally each mode keeps its own dot
-    // clock: 80 columns span 1080 and 132 columns 1056 of the 1080-pixel
-    // raster, both centered, without stretching the character cells.
-    // IR4/IR5 determine the logical rows and columns.  CA7 does not cap the
-    // character count: it changes DCLK, so a mismatched mode is physically
-    // wider/narrower and is clipped by the raster just like the real board.
-    const int avdc_rows = std::min(128, std::max(1, (int)avdc_.rows_per_screen));
-    const int avdc_cols = std::min(256, std::max(1, (int)avdc_.chars_per_row));
-    const int avdc_stride = std::max(1, (int)avdc_.chars_per_row);
-
-    const bool trace_render = render_trace_enabled();
-    int avdc_nonspace = 0;
-    if (trace_render) {
-        for (uint8_t ch : avdc_.vram) {
-            if (ch > 0x20)
-                avdc_nonspace++;
-        }
-    }
-    int avdc_visible_nonspace = 0;
-
-    bool use_row_table = avdc_.use_row_table;
-    uint16_t rowtbl_base = (uint16_t)(avdc_.start2_addr_start & 0x3FFFu);
-    bool rowtbl_big_endian = false;
-    int rowtbl_le_score = 0;
-    int rowtbl_be_score = 0;
-    int rowtbl_stride = avdc_stride;
-    int rowtbl_valid_lines = 0;
-    int rowtbl_stride_hits = 0;
-    const uint16_t linear_base = (uint16_t)(avdc_.start1_addr & 0x3FFFu);
-    const auto wrap_display_addr = [&](uint16_t base, uint32_t delta) -> uint16_t {
-        const uint32_t first = avdc_.display_buffer_first_addr & 0x3FFFu;
-        const uint32_t last = avdc_.display_buffer_last_addr & 0x3FFFu;
-        uint32_t start = base & 0x3FFFu;
-        if (first > last) return (uint16_t)((start + delta) & 0x3FFFu);
-        const uint32_t until_wrap = (start <= last)
-            ? (last - start + 1u) : (0x4000u - start + last + 1u);
-        if (delta < until_wrap) return (uint16_t)((start + delta) & 0x3FFFu);
-        const uint32_t range = last - first + 1u;
-        return (uint16_t)(first + ((delta - until_wrap) % range));
-    };
-    const auto read_row_table_raw = [&](uint16_t base, int row, bool big_endian) -> uint16_t {
-        const uint16_t p = (uint16_t)((base + row * 2) & 0x3FFFu);
-        const uint8_t b0 = avdc_.vram[p];
-        const uint8_t b1 = avdc_.vram[(p + 1) & 0x3FFFu];
-        return big_endian
-            ? (uint16_t)(((uint16_t)b0 << 8) | b1)
-            : (uint16_t)(((uint16_t)b1 << 8) | b0);
-    };
-    const auto read_row_table_ptr = [&](uint16_t base, int row, bool big_endian) -> uint16_t {
-        return (uint16_t)(read_row_table_raw(base, row, big_endian) & 0x3FFFu);
-    };
-    if (use_row_table) {
-        // SCN2674 row table entries are explicitly low byte followed by upper
-        // byte.  Address zero is valid and must not be treated as an absent
-        // entry.
-        const uint16_t le0 = read_row_table_ptr(rowtbl_base, 0, false);
-        const uint16_t be0 = read_row_table_ptr(rowtbl_base, 0, true);
-        rowtbl_le_score = (le0 < 0x4000u) ? 1 : 0;
-        rowtbl_be_score = (be0 < 0x4000u) ? 1 : 0;
-        rowtbl_big_endian = false;
-
-        int stride_hist[512] = {0};
-        uint16_t prev = 0;
-        bool have_prev = false;
-        // Count valid rows within the chip's configured range only.
-        const int configured_rows = std::min(avdc_rows, (int)avdc_.rows_per_screen);
-        for (int row = 0; row < avdc_rows; row++) {
-            const uint16_t line = read_row_table_ptr(rowtbl_base, row, rowtbl_big_endian);
-            if (row < configured_rows && line < 0x4000u) {
-                rowtbl_valid_lines++;
-            }
-            if (have_prev) {
-                const int diff = (int)((line - prev) & 0x3FFFu);
-                if ((diff > 0) && (diff < (int)(sizeof(stride_hist) / sizeof(stride_hist[0])))) {
-                    stride_hist[diff]++;
-                }
-            }
-            prev = line;
-            have_prev = true;
-        }
-        for (int i = 1; i < (int)(sizeof(stride_hist) / sizeof(stride_hist[0])); i++) {
-            if (stride_hist[i] > rowtbl_stride_hits) {
-                rowtbl_stride_hits = stride_hist[i];
-                rowtbl_stride = i;
-            }
-        }
-    }
-    constexpr int AVDC_GLYPH_ROWS = 11;
-    const int AVDC_CELL_Y_SCALE = avdc_.interlace_enabled ? 1 : 2;
-    const int avdc_logical_scanlines =
-        std::clamp((int)avdc_.scanlines_per_char_row, 1, 30);
-    const int AVDC_CELL_H_LOGICAL = avdc_logical_scanlines;
-    const int avdc_char_w = std::clamp(text_dots_per_char, 7, 10);
-    const int avdc_char_h_logical = AVDC_CELL_H_LOGICAL;
-    const int avdc_char_h = avdc_char_h_logical * AVDC_CELL_Y_SCALE;
-    // Use 24 MHz dot periods as the common raster coordinate.  Thus 132x8
-    // at 24 MHz occupies 1056 pixels and the ROM's 80x9 at 16 MHz occupies
-    // 1080 pixels (1.5 pixels per dot); both are centered.
-    const double avdc_clock_scale = 24000000.0 / (double)text_dot_clock;
-    const int avdc_active_raster_w = std::max(
-        1, (int)std::lround((double)(avdc_cols * avdc_char_w) * avdc_clock_scale));
-    const double avdc_x_off = ((double)FULL_W - (double)avdc_active_raster_w) * 0.5;
-    const int avdc_glyph_top = std::max(0, (avdc_char_h_logical - AVDC_GLYPH_ROWS) / 2);
-    const int avdc_y_off = (FULL_H - avdc_rows * avdc_char_h) / 2;
-    const int avdc_underline_scan = std::clamp(
-        (int)avdc_.underline_line, 0, avdc_logical_scanlines - 1);
-    const bool avdc_text_blink_on = avdc_.character_blink_on;
-    const bool avdc_cursor_blink_on = avdc_.cursor_blink_on;
-    const auto avdc_output_line_address = [&](int combined_scanline) -> int {
-        const int scan = std::clamp(combined_scanline, 0,
-                                    avdc_logical_scanlines - 1);
-        if (!avdc_.interlace_enabled) {
-            return scan;
-        }
-        /* A complete-frame rendering interleaves even/odd field lines.  With
-           sync-only interlace LA0..LA3 repeat the same line in both fields;
-           with sync-and-video, ODD is the least-significant line bit. */
-        return avdc_.interlace_sync_and_video ? scan : (scan >> 1);
-    };
-    const auto avdc_cursor_band = [&]() {
-        const int start_scan = std::clamp(
-            (int)avdc_.cursor_first_line, 0, avdc_logical_scanlines - 1);
-        const int end_scan = std::clamp(
-            (int)avdc_.cursor_last_line, 0, avdc_logical_scanlines - 1);
-        return std::pair<int, int>{start_scan, end_scan};
-    };
-    const auto [avdc_cursor_scan0, avdc_cursor_scan1] = avdc_cursor_band();
-    std::vector<uint16_t> rowtbl_line_bases;
-    std::vector<uint8_t> rowtbl_double_modes((size_t)avdc_rows, 0u);
-    if (use_row_table) {
-        rowtbl_line_bases.resize((size_t)avdc_rows, linear_base);
-        for (int row = 0; row < avdc_rows; row++) {
-            const uint16_t raw = read_row_table_raw(rowtbl_base, row, rowtbl_big_endian);
-            rowtbl_line_bases[(size_t)row] = (uint16_t)(raw & 0x3FFFu);
-            rowtbl_double_modes[(size_t)row] = (uint8_t)((raw >> 14) & 0x03u);
-        }
-    }
-    const uint16_t split_base = (uint16_t)(avdc_.start2_addr & 0x3FFFu);
-    const int split1_row = (int)(avdc_.split_register[0] & 0x7Fu);
-    const int split2_row = (int)(avdc_.split_register[1] & 0x7Fu);
-    const int split1_switch_row =
-        avdc_.split_use_screen2[0] ? split1_row : -1;
-    const int split2_switch_row =
-        avdc_.split_use_screen2[1]
-            ? (split2_row + 1)
-            : -1;
-    std::vector<uint16_t> linear_line_bases((size_t)avdc_rows, linear_base);
-    uint16_t active_linear_base = linear_base;
-    int active_linear_origin_row = 0;
-    for (int row = 0; row < avdc_rows; row++) {
-        if ((row == split1_switch_row) || (row == split2_switch_row)) {
-            active_linear_base = split_base;
-            active_linear_origin_row = row;
-        }
-        linear_line_bases[(size_t)row] =
-            wrap_display_addr(active_linear_base,
-                              (uint32_t)(row - active_linear_origin_row) *
-                              (uint32_t)avdc_stride *
-                              (avdc_.gfx_enabled
-                                  ? (uint32_t)(avdc_.interlace_enabled
-                                      ? avdc_.scanlines_per_field_row
-                                      : avdc_.scanlines_per_char_row)
-                                  : 1u));
-    }
-    std::vector<uint8_t> chosen_row_double_modes((size_t)avdc_rows, 0u);
-    const auto avdc_char_addr = [&](const std::vector<uint16_t>& line_bases, int row, int col) -> uint16_t {
-        return wrap_display_addr(line_bases[(size_t)row], (uint32_t)col);
-    };
-    const auto map_avdc_x_span_to_disp = [&](int ax, int& dx0, int& dx1) {
-        const double fx0 = avdc_x_off + (double)ax * avdc_clock_scale;
-        const double fx1 = avdc_x_off + (double)(ax + 1) * avdc_clock_scale;
-        /* Quantize both ends with the same rule so consecutive DCLK spans
-           share one boundary without overlapping.  In the 80-column mode
-           each 16 MHz dot occupies 3/2 of a 24 MHz framebuffer pixel.  Using
-           floor for the left edge and ceil for the right edge made adjacent
-           dots write the boundary pixel twice: additive text became falsely
-           bright/indexed, while reverse-video cursor pixels were inverted
-           twice and left vertical holes. */
-        dx0 = (int)std::lround(fx0 * (double)display::FB_W / (double)FULL_W);
-        dx1 = (int)std::lround(fx1 * (double)display::FB_W / (double)FULL_W);
-        if (dx1 <= dx0) {
-            dx1 = dx0 + 1;
-        }
-        dx0 = std::clamp(dx0, 0, display::FB_W);
-        dx1 = std::clamp(dx1, 0, display::FB_W);
-    };
-    const auto for_each_avdc_x_coverage = [&](int ax, const auto& draw) {
-        const double x0 = (avdc_x_off + (double)ax * avdc_clock_scale) *
-            (double)display::FB_W / (double)FULL_W;
-        const double x1 = (avdc_x_off + (double)(ax + 1) * avdc_clock_scale) *
-            (double)display::FB_W / (double)FULL_W;
-        const int first = std::max(0, (int)std::floor(x0));
-        const int last = std::min(display::FB_W, (int)std::ceil(x1));
-        for (int dx = first; dx < last; ++dx) {
-            const double covered = std::max(
-                0.0, std::min(x1, (double)dx + 1.0) -
-                    std::max(x0, (double)dx));
-            if (covered > 0.0) {
-                draw(dx, covered);
-            }
-        }
-    };
-    const auto map_scan_to_glyph_row = [&](int scanline) -> int {
-        const int s = avdc_output_line_address(scanline);
-        return s < AVDC_GLYPH_ROWS ? s : -1;
-    };
-    const auto map_scan_to_user_row16 = [&](int scanline) -> int {
-        return std::clamp(avdc_output_line_address(scanline), 0, 15);
-    };
-    std::vector<uint8_t> avdc_previous_serial_dot(
-        (size_t)avdc_rows * (size_t)avdc_char_h_logical, 0u);
-    const auto apply_dot_stretch = [&](std::array<bool, 10>& row_dots,
-                                       bool enabled, int row, int line) {
-        const size_t state_index =
-            (size_t)row * (size_t)avdc_char_h_logical + (size_t)line;
-        if (!enabled || avdc_char_w < 2) {
-            avdc_previous_serial_dot[state_index] = 0u;
-            return;
-        }
-        const int dot_count = std::clamp(avdc_char_w, 1, (int)row_dots.size());
-        const std::array<bool, 10> base = row_dots;
-        row_dots[0] = base[0] || avdc_previous_serial_dot[state_index] != 0u;
-        for (int i = 1; i < dot_count; i++) {
-            if (base[(size_t)(i - 1)]) {
-                row_dots[(size_t)i] = true;
-            }
-        }
-        /* The CMAC shift register is continuous across character fetches.
-           Preserve the final source dot so a run ending at a cell boundary
-           receives its extra DCLK at the start of the following cell. */
-        avdc_previous_serial_dot[state_index] =
-            base[(size_t)(dot_count - 1)] ? 1u : 0u;
-    };
-    // The cell under a visible monochrome cursor; set before the text is drawn.
-    int mono_cursor_col = -1;
-    int mono_cursor_row = -1;
-    const auto draw_avdc_cell = [&](int col, int row, uint16_t off) {
-        const uint8_t row_double_mode =
-            (row >= 0 && row < (int)chosen_row_double_modes.size())
-                ? (uint8_t)(chosen_row_double_modes[(size_t)row] & 0x03u)
-                : 0u;
-        const bool row_double_width = row_double_mode != 0u;
-        if (row_double_width && ((col & 1) != 0)) {
-            return;
-        }
-        const int draw_col = row_double_width ? (col >> 1) : col;
-        const int draw_char_w = row_double_width ? (avdc_char_w * 2) : avdc_char_w;
-
-        const uint8_t ch = avdc_.vram[off];
-        const uint8_t attr = avdc_.attr_vram[off];
-        const bool attr_blink = (attr & 0x01u) != 0;
-        const bool attr_underline = (attr & 0x02u) != 0;
-        const bool attr_special = (attr & 0x04u) != 0;
-        const bool attr_highlight = (attr & 0x10u) != 0;
-        const bool attr_reverse = (attr & 0x20u) != 0;
-        const bool attr_reverse_mono = !indexed_text_output && attr_reverse;
-        uint8_t fg_idx = 0;
-        uint8_t bg_idx = 0;
-        int mono_fg = 160;
-        int mono_bg = 0;
-        if (indexed_text_output) {
-            fg_idx = (uint8_t)(((attr_highlight ? 1u : 0u) << 2) |
-                               ((text_b4 ? 1u : 0u) << 1) |
-                               (text_b3 ? 1u : 0u));
-            bg_idx = (uint8_t)((((attr & 0x80u) != 0u) ? 0x04u : 0x00u) |
-                               (((attr & 0x20u) != 0u) ? 0x02u : 0x00u) |
-                               (((attr & 0x40u) != 0u) ? 0x01u : 0x00u));
-        } else {
-            // Partner mono attribute logic:
-            // base colors: black, green, bright green
-            // b4: highlight -> fore=light green
-            // b5: reverse -> black text on green
-            // b0: blink -> toggle green<->light green over time, keep black unchanged
-            // In monochrome mode the four usable upper nibbles are (IDP-110):
-            //   0x0X green on black         0x1X light green on black
-            //   0x2X black on dark green    0x3X black on green
-            int fg_base = attr_highlight ? MONO_HI : MONO_STD;
-            int bg_base = text_b4 ? MONO_DARK : MONO_BLACK;
-            if (attr_reverse_mono) {
-                if (!text_color_mode && !text_b4) {
-                    // Reverse is one step darker than the text it inverts.
-                    fg_base = MONO_BLACK;
-                    bg_base = attr_highlight ? MONO_STD : MONO_DARK;
-                } else {
-                    std::swap(fg_base, bg_base);
-                }
-            }
-            if (attr_blink) {
-                const int blink_green = avdc_text_blink_on ? MONO_HI : MONO_STD;
-                if (fg_base != MONO_BLACK) {
-                    fg_base = blink_green;
-                }
-                if (bg_base != MONO_BLACK) {
-                    bg_base = blink_green;
-                }
-            }
-            mono_fg = fg_base;
-            mono_bg = bg_base;
-        }
-        const bool mono_cursor_cell =
-            col == mono_cursor_col && row == mono_cursor_row;
-        const bool has_visible_bg = indexed_text_output ? (bg_idx != 0u) : (mono_bg > 0);
-        /* A blank cell can be skipped only without dot stretch: with it, a
-           dot lit at the end of the previous cell carries into this one. */
-        if (!avdc_.gfx_enabled && ch <= 0x20u && !attr_underline &&
-            !attr_special && !attr_reverse_mono && !has_visible_bg &&
-            !text_dot_stretch && !mono_cursor_cell) {
-            return;
-        }
-        for (int ly = 0; ly < avdc_char_h_logical; ly++) {
-            const int scan = (ly * avdc_logical_scanlines) / std::max(1, avdc_char_h_logical);
-            int glyph_scan = scan;
-            if (row_double_mode == 2u || row_double_mode == 3u) {
-                const int half = std::max(1, avdc_logical_scanlines / 2);
-                glyph_scan = (scan / 2) + ((row_double_mode == 3u) ? half : 0);
-                glyph_scan = std::clamp(glyph_scan, 0, avdc_logical_scanlines - 1);
-            }
-
-            std::array<bool, 10> row_dots{};
-            if (avdc_.gfx_enabled) {
-                const int field_scan = avdc_.interlace_enabled
-                    ? (scan >> 1) : scan;
-                const uint16_t graphics_addr = wrap_display_addr(
-                    off, (uint32_t)field_scan * (uint32_t)avdc_stride);
-                const uint8_t src = avdc_.vram[graphics_addr];
-                for (int px = 0; px < 8; px++) {
-                    row_dots[(size_t)px] =
-                        (src & (uint8_t)(0x80u >> px)) != 0u;
-                }
-                for (int px = 8;
-                     px < std::min(avdc_char_w, (int)row_dots.size()); px++) {
-                    row_dots[(size_t)px] = row_dots[7];
-                }
-            } else if (attr_special) {
-                const int row16 = map_scan_to_user_row16(glyph_scan);
-                const uint16_t user_addr = (uint16_t)((AVDC_UDG_BASE + ((uint16_t)(ch & 0x7Fu) * 16u) + (uint16_t)row16) & 0x3FFFu);
-                const uint8_t src = avdc_.vram[user_addr];
-                /* Hardware-tested Partner UDG behaviour (team Slack,
-                   idp-udg-spec, 2021-10-26):
-                   - a UDG byte is mirrored relative to the character ROM:
-                     RAM bit 0 is the leftmost dot, bit 7 the rightmost;
-                   - in nine-dot mode the ninth column repeats the first
-                     (leftmost) dot, i.e. bit 0;
-                   - every lit dot is stretched one dot to the right, and
-                     this cannot be switched off.
-                   Examples: 00010001 shows as 11001100 with eight dots and
-                   110011001 with nine.  The stretch is applied here, inside
-                   the cell, and replaces the port 32h dot stretch for UDG
-                   cells, so a UDG is stretched exactly once whatever that
-                   bit says.  Whether a UDG stretch carries into the next
-                   cell is unknown; the emulator keeps it inside the cell. */
-                std::array<bool, 10> source_dots{};
-                for (int px = 0; px < 8; px++) {
-                    source_dots[(size_t)px] = ((src >> px) & 1u) != 0u;
-                }
-                source_dots[8] = source_dots[0];
-                source_dots[9] = source_dots[8];
-                row_dots[0] = source_dots[0];
-                for (size_t px = 1; px < row_dots.size(); px++) {
-                    row_dots[px] = source_dots[px] || source_dots[px - 1];
-                }
-            } else {
-                const int gry = map_scan_to_glyph_row(glyph_scan);
-                if (gry >= 0 && gry < AVDC_GLYPH_ROWS) {
-                    const uint8_t bits = avdc_.glyph_rom[ch][gry];
-                    /* A ROM glyph has eight dots.  In nine- and ten-dot
-                       modes the remaining columns are blank, as on the real
-                       machine; with dot stretch the eighth dot still
-                       extends into the ninth. */
-                    for (int px = 0; px < 8; px++) {
-                        row_dots[px] = (bits & (uint8_t)(0x80u >> px)) != 0;
-                    }
-                }
-            }
-            const bool udg_cell = !avdc_.gfx_enabled && attr_special;
-            apply_dot_stretch(row_dots, text_dot_stretch && !udg_cell,
-                              row, ly);
-            const bool underline_row = attr_underline &&
-                (avdc_output_line_address(scan) == avdc_underline_scan);
-            // In monochrome mode the cursor has no color of its own: it
-            // reverses the foreground and background intensities of the
-            // character (SCB2675 datasheet, pin CURSOR).
-            const int output_scan = avdc_output_line_address(scan);
-            const bool cursor_line = mono_cursor_cell &&
-                output_scan >= avdc_cursor_scan0 &&
-                output_scan <= avdc_cursor_scan1;
-            const int line_fg = cursor_line ? mono_bg : mono_fg;
-            const int line_bg = cursor_line ? mono_fg : mono_bg;
-            for (int px = 0; px < draw_char_w; px++) {
-                const int dot_x = row_double_width ? (px >> 1) : px;
-                bool glyph_on = false;
-                if (dot_x >= 0 && dot_x < (int)row_dots.size()) {
-                    glyph_on = row_dots[(size_t)dot_x];
-                }
-                if (underline_row) {
-                    glyph_on = true;
-                }
-                if (!text_color_mode && text_b3) {
-                    glyph_on = false;
-                }
-                const int fx = draw_col * draw_char_w + px;
-                int dx0 = 0;
-                int dx1 = 0;
-                map_avdc_x_span_to_disp(fx, dx0, dx1);
-                const int draw_fg = line_fg;
-                const bool opaque_cell = line_bg > 0;
-                for (int ydup = 0; ydup < AVDC_CELL_Y_SCALE; ydup++) {
-                    const int fy = avdc_y_off + row * avdc_char_h + (ly * AVDC_CELL_Y_SCALE) + ydup;
-                    int dy = 0;
-                    dy = fy;
-                    /* The 80-column serial raster has a 4:3 ratio to the
-                       common 24 MHz framebuffer.  A binary nearest-edge
-                       conversion made identical source dots alternate
-                       between one and two full pixels depending on phase --
-                       particularly obvious at the one-dot apex of `A`.
-                       Preserve fractional coverage for ordinary monochrome
-                       foreground.  Adjacent source dots then add to one full
-                       pixel at their shared destination pixel, while every
-                       isolated dot has the same width and energy. */
-                    if (!indexed_text_output && !opaque_cell && glyph_on &&
-                        draw_fg > 0) {
-                        for_each_avdc_x_coverage(fx,
-                            [&](int covered_x, double coverage) {
-                                add_mono_text(draw_fg, covered_x, dy, coverage);
-                                avdc_pixels++;
-                            });
-                        continue;
-                    }
-                    for (int dx = dx0; dx < dx1; dx++) {
-                        if (indexed_text_output) {
-                            if (glyph_on) {
-                                disp.set_index_pixel(dx, dy, fg_idx);
-                                avdc_pixels++;
-                            } else if (bg_idx != 0u) {
-                                disp.set_index_pixel(dx, dy, bg_idx);
-                            }
-                        } else if (opaque_cell) {
-                            disp.set_level_pixel(dx, dy, (uint8_t)mono_level_over(
-                                glyph_on ? draw_fg : line_bg, dx, dy));
-                            if (glyph_on) {
-                                avdc_pixels++;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    const auto draw_avdc_fallback_char = [&](int col, int row, uint8_t ch) {
-        if (ch <= 0x20u) {
-            return;
-        }
-        for (int ly = 0; ly < avdc_char_h_logical; ly++) {
-            std::array<bool, 10> row_dots{};
-            const int gry = ly - avdc_glyph_top;
-            if (gry >= 0 && gry < AVDC_GLYPH_ROWS) {
-                const uint8_t bits = avdc_.glyph_rom[ch][gry];
-                for (int px = 0; px < 8; px++) {
-                    row_dots[px] = (bits & (uint8_t)(0x80u >> px)) != 0;
-                }
-            }
-            apply_dot_stretch(row_dots, false, row, ly);
-            for (int px = 0; px < avdc_char_w; px++) {
-                if (!row_dots[(size_t)px]) {
-                    continue;
-                }
-                const int fx = col * avdc_char_w + px;
-                for (int ydup = 0; ydup < AVDC_CELL_Y_SCALE; ydup++) {
-                    const int fy = avdc_y_off + row * avdc_char_h + (ly * AVDC_CELL_Y_SCALE) + ydup;
-                    const int dy = fy;
-                    for_each_avdc_x_coverage(fx,
-                        [&](int covered_x, double coverage) {
-                            add_mono_text(MONO_STD, covered_x, dy, coverage);
-                            avdc_pixels++;
-                        });
-                }
-            }
-        }
-    };
-    // Color mode only. In monochrome mode draw_avdc_cell draws the cursor.
-    const auto draw_avdc_color_cursor = [&](int col, int row) {
-        const uint8_t row_double_mode =
-            (row >= 0 && row < (int)chosen_row_double_modes.size())
-                ? (uint8_t)(chosen_row_double_modes[(size_t)row] & 0x03u)
-                : 0u;
-        const bool row_double_width = row_double_mode != 0u;
-        if (row_double_width && ((col & 1) != 0)) {
-            return;
-        }
-        const int draw_col = row_double_width ? (col >> 1) : col;
-        const int draw_char_w = row_double_width ? (avdc_char_w * 2) : avdc_char_w;
-        for (int ly = 0; ly < avdc_char_h_logical; ly++) {
-            const int scan = (ly * avdc_logical_scanlines) / avdc_char_h_logical;
-            const int output_scan = avdc_output_line_address(scan);
-            if (output_scan < avdc_cursor_scan0 ||
-                output_scan > avdc_cursor_scan1) {
-                continue;
-            }
-            for (int px = 0; px < draw_char_w; px++) {
-                const int fx = draw_col * draw_char_w + px;
-                int dx0 = 0;
-                int dx1 = 0;
-                map_avdc_x_span_to_disp(fx, dx0, dx1);
-                for (int ydup = 0; ydup < AVDC_CELL_Y_SCALE; ydup++) {
-                    const int fy = avdc_y_off + row * avdc_char_h + (ly * AVDC_CELL_Y_SCALE) + ydup;
-                    const int dy = fy;
-                    for (int dx = dx0; dx < dx1; dx++) {
-                        if (text_cursor_mode) {
-                            /* CMODE=1 requests the SCB2675 white cursor. */
-                            disp.set_index_pixel(dx, dy, 0x0F);
-                        } else {
-                            /* CMODE=0 logically inverts RGB cursor data. */
-                            const uint8_t old = disp.data()[dx + dy * display::FB_W];
-                            const uint8_t rgb = (old >= 0xF0u) ? (old & 0x0Fu) : 0u;
-                            disp.set_index_pixel(dx, dy, (uint8_t)(rgb ^ 0x0Fu));
-                        }
-                    }
-                }
-            }
-        }
-    };
-
-    const auto count_visible_text = [&](const std::vector<uint16_t>& line_bases,
-                                        int& visible_nonspace,
-                                        int& visible_rows) {
-        visible_nonspace = 0;
-        visible_rows = 0;
-        for (int row = 0; row < avdc_rows; row++) {
-            int row_nonspace = 0;
-            for (int col = 0; col < avdc_cols; col++) {
-                const uint16_t base = avdc_char_addr(line_bases, row, col);
-                bool visible = false;
-                if (avdc_.gfx_enabled) {
-                    const int scans = avdc_.interlace_enabled
-                        ? avdc_.scanlines_per_field_row
-                        : avdc_.scanlines_per_char_row;
-                    for (int scan = 0; scan < scans && !visible; scan++) {
-                        visible = avdc_.vram[wrap_display_addr(
-                            base, (uint32_t)scan * (uint32_t)avdc_stride)] != 0u;
-                    }
-                } else {
-                    visible = avdc_.vram[base] > 0x20u;
-                }
-                if (visible) {
-                    visible_nonspace++;
-                    row_nonspace++;
-                }
-            }
-            if (row_nonspace > 0) {
-                visible_rows++;
-            }
-        }
-    };
-
-    // Resolve row base addresses: trust the row table for all rows within
-    // rows_per_screen (the chip's configured range), fall back to linear for
-    // rows beyond that range. Use non-zero < 0x3F00 as the validity gate —
-    // no lower-bound exclusion, because start1_addr=0 puts the first few
-    // rows below 0x0100 legitimately.
-    if (!rowtbl_line_bases.empty()) {
-        const int chip_rows = std::min(avdc_rows, (int)avdc_.rows_per_screen);
-        for (int row = 0; row < avdc_rows; row++) {
-            if (row < chip_rows) {
-                const uint16_t entry = read_row_table_ptr(rowtbl_base, row, rowtbl_big_endian);
-                const bool valid = entry < 0x4000u;
-                if (valid) {
-                    rowtbl_line_bases[(size_t)row] = entry;
-                } else {
-                    rowtbl_line_bases[(size_t)row] = linear_line_bases[(size_t)row];
-                }
-            } else {
-                // Beyond rows_per_screen: no row table entry exists.
-                rowtbl_line_bases[(size_t)row] = linear_line_bases[(size_t)row];
-                // Also clear double-mode — don't inherit garbage from post-table VRAM.
-                if ((size_t)row < rowtbl_double_modes.size()) {
-                    rowtbl_double_modes[(size_t)row] = 0;
-                }
-            }
-        }
-    }
-
-    int rowtbl_visible_nonspace = 0;
-    int rowtbl_visible_rows = 0;
-    if (!rowtbl_line_bases.empty())
-        count_visible_text(rowtbl_line_bases, rowtbl_visible_nonspace, rowtbl_visible_rows);
-
-    int linear_visible_nonspace = 0;
-    int linear_visible_rows = 0;
-    count_visible_text(linear_line_bases, linear_visible_nonspace, linear_visible_rows);
-
-    const bool rowtbl_configured = !rowtbl_line_bases.empty();
-    const bool render_row_table = rowtbl_configured;
-    avdc_visible_nonspace = render_row_table ? rowtbl_visible_nonspace
-                                             : linear_visible_nonspace;
-    const std::vector<uint16_t>& chosen_line_bases =
-        render_row_table ? rowtbl_line_bases : linear_line_bases;
-    const bool per_row_double_mode_enable = (avdc_.ir[0] & 0x80u) != 0;
-    if (per_row_double_mode_enable) {
-        if (render_row_table) {
-            chosen_row_double_modes = rowtbl_double_modes;
-        } else {
-            std::fill(chosen_row_double_modes.begin(), chosen_row_double_modes.end(),
-                      (uint8_t)((avdc_.ir[14] >> 6) & 0x03u));
-        }
-    } else {
-        uint8_t mode = 0;
-        const uint8_t split1_row = (uint8_t)(avdc_.split_register[0] & 0x7Fu);
-        const uint8_t split2_row = (uint8_t)(avdc_.split_register[1] & 0x7Fu);
-        const uint8_t split1_mode = (uint8_t)((avdc_.ir[14] >> 6) & 0x03u);
-        const uint8_t split2_mode = (uint8_t)((avdc_.ir[14] >> 4) & 0x03u);
-        for (int row = 0; row < avdc_rows; row++) {
-            if (row == (int)split1_row) {
-                mode = split1_mode;
-            }
-            if (row == (int)split2_row) {
-                mode = split2_mode;
-            }
-            chosen_row_double_modes[(size_t)row] = mode;
-            if (mode == 2u) {
-                mode = 3u;
-            } else if (mode == 3u) {
-                mode = 2u;
-            }
-        }
-    }
-
-    // Attributes of the displayed characters.  In monochrome mode only the
-    // upper nibbles 0 to 3 are usable; any other makes the whole screen glitch
-    // on the real machine, which shows here as a dark red background
-    // (IDP-110).  The two top bits are otherwise ignored.  In color mode they
-    // select the background color.
-    uint8_t displayed_attributes = 0;
-    for (int row = 0; row < avdc_rows; row++) {
-        // A double-width row shows every second character.
-        const int step = (chosen_row_double_modes[(size_t)row] & 0x03u) != 0u ? 2 : 1;
-        for (int col = 0; col < avdc_cols; col += step) {
-            displayed_attributes |=
-                avdc_.attr_vram[avdc_char_addr(chosen_line_bases, row, col)];
-        }
-    }
-    if (!text_color_mode && (displayed_attributes & 0xC0u) != 0u) {
-        disp.set_background_warning(true);
-    }
-
-    // Spaces are visible too when they have an attribute, such as a background.
-    const bool avdc_has_visible_text =
-        (avdc_visible_nonspace > 0) || (displayed_attributes != 0u);
-    const bool use_serial_fallback =
-        serial_boot_text_available && (avdc_visible_nonspace < avdc_cols);
-
-    if (trace_render) {
-        std::fprintf(stderr,
-            "[render-avdc] rowtbl_cfg=%d rowtbl_use=%d rowtbl_base=%04x rowtbl_be=%d rowtbl_le=%d rowtbl_be_score=%d rowtbl_stride=%d rowtbl_valid=%d rowtbl_hits=%d linear_base=%04x rows=%d cols=%d stride=%d rowtbl_vis=%d rowtbl_rows=%d linear_vis=%d linear_rows=%d chosen_vis=%d any=%d serial_fb=%d\n",
-            avdc_.use_row_table ? 1 : 0, render_row_table ? 1 : 0, rowtbl_base, rowtbl_big_endian ? 1 : 0,
-            rowtbl_le_score, rowtbl_be_score, rowtbl_stride, rowtbl_valid_lines, rowtbl_stride_hits, linear_base,
-            avdc_rows, avdc_cols, avdc_stride, rowtbl_visible_nonspace, rowtbl_visible_rows,
-            linear_visible_nonspace, linear_visible_rows, avdc_visible_nonspace,
-            avdc_nonspace, use_serial_fallback ? 1 : 0);
-        auto dump_row_chars = [&](int row) {
-            char buf[133];
-            const int cols = std::min(avdc_cols, 132);
-            for (int col = 0; col < cols; col++) {
-                const uint8_t ch = avdc_.vram[avdc_char_addr(chosen_line_bases, row, col)];
-                buf[col] = (ch >= 0x20 && ch < 0x7F) ? (char)ch : '.';
-            }
-            buf[cols] = '\0';
-            std::fprintf(stderr, "[render-avdc] row%02d \"%s\"\n", row, buf);
-        };
-        for (int row = 0; row < std::min(avdc_rows, 6); row++) {
-            dump_row_chars(row);
-        }
-        // Always dump the last two rows (setup/status rows 25-26).
-        if (avdc_rows >= 2) {
-            for (int row = avdc_rows - 2; row < avdc_rows; row++) {
-                std::fprintf(stderr, "[render-avdc] setup row%02d base=%04x\n",
-                    row, (unsigned)chosen_line_bases[(size_t)row]);
-                dump_row_chars(row);
-            }
-        }
-        if (!render_row_table) {
-            std::fprintf(stderr, "[render-avdc] row05-bytes");
-            for (int col = 0; col < std::min(avdc_cols, 48); col++) {
-                const uint16_t off = avdc_char_addr(chosen_line_bases, 5, col);
-                std::fprintf(stderr, " %02x", avdc_.vram[off]);
-            }
-            std::fprintf(stderr, "\n");
-        }
-    }
-
-    if (use_serial_fallback) {
-        std::string text = raw_serial_;
-        const size_t cpm_pos = text.find("CP/M V3.0 Loader");
-        if (cpm_pos != std::string::npos) {
-            text.erase(0, cpm_pos);
-        }
-        std::vector<std::string> lines;
-        std::string cur;
-        for (char ch : text) {
-            if (ch == '\r' || ch == '\n') {
-                lines.push_back(cur);
-                cur.clear();
-            } else if ((unsigned char)ch >= 0x20 && (unsigned char)ch < 0x7F) {
-                cur.push_back(ch);
-            } else {
-                cur.push_back(' ');
-            }
-        }
-        if (!cur.empty()) {
-            lines.push_back(cur);
-        }
-        const int keep = std::min(25, (int)lines.size());
-        for (int row = 0; row < keep; row++) {
-            const std::string &line = lines[(int)lines.size() - keep + row];
-            for (int col = 0; col < std::min((int)line.size(), avdc_cols); col++) {
-                draw_avdc_fallback_char(col, row, (uint8_t)line[col]);
-            }
-        }
-    } else {
-        int cursor_col = -1;
-        int cursor_row = -1;
-        if (avdc_.cursor_enabled && avdc_cursor_blink_on) {
-            const uint16_t cursor_addr = (uint16_t)(avdc_.cursor_addr & 0x3FFFu);
-            for (int row = 0; row < avdc_rows && cursor_row < 0; row++) {
-                for (int col = 0; col < avdc_cols; col++) {
-                    if (avdc_char_addr(chosen_line_bases, row, col) == cursor_addr) {
-                        cursor_col = col;
-                        cursor_row = row;
-                        break;
-                    }
-                }
-            }
-        }
-        if (!indexed_text_output) {
-            mono_cursor_col = cursor_col;
-            mono_cursor_row = cursor_row;
-        }
-        if (avdc_has_visible_text) {
-            for (int row = 0; row < avdc_rows; row++) {
-                for (int col = 0; col < avdc_cols; col++) {
-                    const uint16_t off = avdc_char_addr(chosen_line_bases, row, col);
-                    draw_avdc_cell(col, row, off);
-                }
-            }
-        } else if (mono_cursor_row >= 0) {
-            // Nothing but the cursor on the screen.
-            draw_avdc_cell(mono_cursor_col, mono_cursor_row,
-                avdc_char_addr(chosen_line_bases, mono_cursor_row, mono_cursor_col));
-        }
-        if (indexed_text_output && cursor_row >= 0)
-            draw_avdc_color_cursor(cursor_col, cursor_row);
-    }
-
-    (void)ef_on_pixels;
-    (void)avdc_pixels;
 }
 
 bool partner_gdp::key_input(uint8_t ch)
@@ -1285,46 +680,22 @@ std::string partner_gdp::dump_avdc_text() const
 {
     const int rows = std::clamp((int)avdc_.rows_per_screen, 1, 128);
     const int columns = std::clamp((int)avdc_.chars_per_row, 1, 256);
-    const uint16_t first = (uint16_t)(avdc_.display_buffer_first_addr & 0x3FFFu);
-    const uint16_t last = (uint16_t)(avdc_.display_buffer_last_addr & 0x3FFFu);
-    const auto wrap = [&](uint16_t base, uint32_t delta) {
-        uint32_t address = base & 0x3FFFu;
-        if (first > last)
-            return (uint16_t)((address + delta) & 0x3FFFu);
-        const uint32_t until_wrap = address <= last
-            ? (uint32_t)last - address + 1u
-            : 0x4000u - address + (uint32_t)last + 1u;
-        if (delta < until_wrap)
-            return (uint16_t)((address + delta) & 0x3FFFu);
-        const uint32_t length = (uint32_t)last - first + 1u;
-        return (uint16_t)(first + ((delta - until_wrap) % length));
-    };
-
     std::string text;
-    for (int row = 0; row < rows; ++row) {
-        uint16_t line;
-        if (avdc_.use_row_table) {
-            const uint16_t pointer = (uint16_t)(
-                (avdc_.start2_addr_start + (uint16_t)(row * 2)) & 0x3FFFu);
-            line = (uint16_t)(avdc_.vram[pointer] |
-                ((uint16_t)avdc_.vram[(pointer + 1u) & 0x3FFFu] << 8));
-            line &= 0x3FFFu;
-        } else {
-            line = wrap((uint16_t)(avdc_.start1_addr & 0x3FFFu),
-                        (uint32_t)row * (uint32_t)columns);
-        }
-
+    scanout::preview view{avdc_.start1_addr};
+    for (int line = 0; line < rows * avdc_.scanlines_per_field_row; ++line) {
+        const auto pos = scn2674_scanline(&avdc_, line);
+        view.advance(avdc_, pos, line);
+        if (!pos.row_start) continue;
         std::string output;
         output.reserve((size_t)columns);
-        for (int column = 0; column < columns; ++column) {
-            const uint8_t ch = avdc_.vram[wrap(line, (uint32_t)column)];
+        for (int column = 0; column < columns; column += view.mode ? 2 : 1) {
+            const uint8_t ch = avdc_.vram[scn2674_display_address_from(&avdc_, view.addr, column)];
             output.push_back(ch >= 0x20u && ch < 0x7Fu ? (char)ch : ' ');
         }
         while (!output.empty() && output.back() == ' ')
             output.pop_back();
         text += output;
-        if (row + 1 < rows)
-            text.push_back('\n');
+        text.push_back('\n');
     }
     while (!text.empty() && text.back() == '\n')
         text.pop_back();
@@ -1584,7 +955,6 @@ void partner_gdp::io_write(uint16_t port, uint8_t data)
             avdc_char_hist_[data]++;
             if (data > 0x20) {
                 avdc_char_nonspace_wr_cnt_++;
-                avdc_takeover_ = true;
             }
             if (avdc_trace_enabled()) {
                 std::fprintf(stderr,
@@ -1614,6 +984,7 @@ void partner_gdp::io_write(uint16_t port, uint8_t data)
                 cpu.pc, port, data, avdc_.cursor_addr, avdc_.addr_latch, avdc_.addr_latch_dirty ? 1 : 0,
                 avdc_.display_ptr_addr, avdc_.start1_addr, avdc_.start2_addr);
         }
+        if (port == 0x39 && data == 0) video_->reset_text();
         avdc_bus_write(&avdc_, (uint8_t)port, data, avdc_pins_);
         return;
     }

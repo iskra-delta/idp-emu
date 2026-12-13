@@ -284,24 +284,24 @@ static int test_command_busy_timing()
 
     ef9367_reset(&gdp);
     ef9367_command(&gdp, 0x04);
-    CHECK(gdp.busy_ticks == 143616u); // to line 36, then two 25,200-CK fields
+    CHECK(gdp.busy_ticks == 169472u); // to line 37, then a complete 625-line frame
 
     ef9367_reset(&gdp);
     gdp.mode_512_lines = false;
     ef9367_command(&gdp, 0x04);
-    CHECK(gdp.busy_ticks == 76416u); // one field in non-interlaced format
+    CHECK(gdp.busy_ticks == 89344u); // one field in non-interlaced format
 
     ef9367_reset(&gdp);
-    gdp.scan_ctr = 36u * 96u - 1u;
+    gdp.scan_ctr = 37u * 96u - 1u;
     ef9367_command(&gdp, 0x04);
-    CHECK(gdp.busy_ticks == 134403u); // one CK to VB falling, then two fields
+    CHECK(gdp.busy_ticks == 160003u); // one CK to VB falling, then two fields
 
     ef9367_reset(&gdp);
     gdp.cr1 = 0x02; // pen-selected screen scan fills the selected page
     ef9367_command(&gdp, 0x0C);
     CHECK(gdp.fb[0][0] == 0xFFu);
     CHECK(gdp.fb[0][sizeof(gdp.fb[0]) - 1u] == 0xFFu);
-    CHECK(gdp.busy_ticks == 143616u);
+    CHECK(gdp.busy_ticks == 169472u);
     const uint32_t clear_busy_ticks = gdp.busy_ticks;
     CHECK(dot_busy_ticks < short_vector_busy_ticks);
     CHECK(short_vector_busy_ticks < character_busy_ticks);
@@ -607,7 +607,7 @@ static int test_status_interrupt_lightpen_and_memory_request()
     gdp.cr1 = 0x20;
     gdp.vblank = false;
     gdp.previous_vblank = false;
-    gdp.scan_ctr = 244u * 96u - 1u;
+    gdp.scan_ctr = 293u * 96u - 1u;
     gdp.ck_phase = 7;
     pins = ef9367_tick(&gdp, idle_pins());
     CHECK((ef9367_read(&gdp, 0x2F) & 0xA0u) == 0xA0u);
@@ -627,7 +627,7 @@ static int test_status_interrupt_lightpen_and_memory_request()
 
     ef9367_reset(&gdp);
     gdp.cr1 = 0x40u; /* enable READY interrupt */
-    gdp.scan_ctr = 36u * 96u + 23u; /* first occupied display CK */
+    gdp.scan_ctr = 37u * 96u + 23u; /* first occupied display CK */
     gdp.vblank = false;
     gdp.previous_vblank = false;
     ef9367_command(&gdp, 0x0F);
@@ -679,6 +679,44 @@ static int test_status_interrupt_lightpen_and_memory_request()
 
 #undef CHECK
     return fails;
+}
+
+static int test_raster_formats()
+{
+    // Count actual CK edges, sync pulses and unblanked video words.
+    for (unsigned format = 0; format < 4; ++format) {
+        ef9367_t gdp{};
+        ef9367_init(&gdp);
+        const auto pins = (idle_pins() & ~(EF9367_FM0 | EF9367_FM1)) |
+            ((format & 1) ? EF9367_FM0 : 0) | ((format & 2) ? EF9367_FM1 : 0);
+        ef9367_set_board_inputs(&gdp, pins);
+        const bool short_field = format == 1 || format == 2;
+        const unsigned lines = short_field ? 262 : 312;
+        const unsigned active = short_field ? 208 : 256;
+        for (unsigned field = 0; field < 2; ++field) {
+            unsigned clocks = 0, visible = 0, hsync = 0, vsync = 0;
+            do {
+                const uint64_t out = ef9367_tick_idle(&gdp, pins);
+                if (gdp.ck_phase >= 3) continue;
+                ++clocks;
+                visible += !(out & EF9367_BLANK);
+                hsync += bool(out & EF9367_HSYNC);
+                vsync += bool(out & EF9367_VSYNC);
+                if (!(out & EF9367_VSYNC) && bool(out & EF9367_SYNC) != bool(out & EF9367_HSYNC))
+                    return 1;
+                if (gdp.scan_ctr == 0) break;
+            } while (clocks < 31000);
+            const unsigned total = lines + (field && (format & 1));
+            const unsigned vertical = 240 - (format & 1 ? (field ? -1 : 1) : 0);
+            if (clocks != total * 96 || visible != active * 64 || hsync != total * 8 ||
+                vsync != vertical) {
+                std::printf("FAIL format=%u field=%u CK=%u visible=%u H=%u V=%u\n",
+                            format, field, clocks, visible, hsync, vsync);
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 
 static int test_partner_control_and_vblank_pins()
@@ -741,7 +779,7 @@ static int test_idle_tick_matches_generic_tick()
     ef9367_set_board_inputs(&idle, inputs);
 
     generic.cr1 = idle.cr1 = 0x60u; // VBLANK and READY interrupts
-    generic.scan_ctr = idle.scan_ctr = 36u * 96u + 23u;
+    generic.scan_ctr = idle.scan_ctr = 37u * 96u + 23u;
     generic.vblank = idle.vblank = false;
     generic.previous_vblank = idle.previous_vblank = false;
     ef9367_command(&generic, 0x0Fu); // exercise the deferred memory cycle
@@ -1427,6 +1465,7 @@ int main()
     fails += test_extended_vectors_and_bresenham();
     fails += test_character_orientations();
     fails += test_status_interrupt_lightpen_and_memory_request();
+    fails += test_raster_formats();
     fails += test_partner_control_and_vblank_pins();
     fails += test_idle_tick_matches_generic_tick();
     fails += test_reference_program_dotted_line_alignment();

@@ -1,9 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
-# A release tag is the canonical version source.  Keep an explicit cache value
-# available for source archives (which have no .git metadata) and untagged
-# developer builds, but never allow it to disagree with an exact release tag.
-set(idp_version_fallback "1.1.0")
+# A release tag is the canonical version source. Only explicit -DIDP_VERSION
+# overrides belong in the cache, so switching tags recomputes the default.
 set(idp_tag_version "")
 find_program(IDP_GIT_EXECUTABLE git)
 if(IDP_GIT_EXECUTABLE AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
@@ -28,7 +26,10 @@ if(NOT DEFINED IDP_VERSION)
     if(idp_tag_version)
         set(IDP_VERSION "${idp_tag_version}")
     else()
-        set(IDP_VERSION "${idp_version_fallback}")
+        set(idp_manifest "${CMAKE_CURRENT_SOURCE_DIR}/scripts/cmake/vcpkg.json")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${idp_manifest}")
+        file(READ "${idp_manifest}" idp_manifest_json)
+        string(JSON IDP_VERSION GET "${idp_manifest_json}" "version-semver")
     endif()
 endif()
 
@@ -42,8 +43,6 @@ if(idp_tag_version AND NOT IDP_VERSION STREQUAL idp_tag_version)
         "'v${idp_tag_version}'")
 endif()
 
-set(IDP_VERSION "${IDP_VERSION}" CACHE STRING
-    "Release version embedded in packages")
 # Release builds get their libraries from vcpkg (-DCMAKE_TOOLCHAIN_FILE=...
 # vcpkg.cmake). Its manifest lives in scripts/cmake/ rather than next to this
 # file; the toolchain reads VCPKG_MANIFEST_DIR when project() loads it.

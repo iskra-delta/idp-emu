@@ -17,19 +17,12 @@ GDP-board PIO and display controllers are configured to produce valid video.
 - Model: **M-12021NB**, 12" green phosphor CRT monitor
 - Vertical Refresh Rate: **60 Hz**
 - Horizontal Sync Frequency: **15.75 kHz**
-- These rates are in the **525-line/60 Hz** timing family, not 625-line PAL.
-  The emulator's 624-line composition canvas must not be used as the physical
-  monitor scan total.
-- The AVDC text timing matches this line rate: with the 16 MHz 80-column dot
-  clock (user manual, Appendix D) a line is 112 x 9 dots = 63 us (15.9 kHz),
-  and 132 columns give 63.3 us. The frame is about 51 Hz (the manual,
-  Appendix A, gives 50 Hz). An earlier 18 MHz assumption would have given a
-  17.9 kHz line.
 
-Do not infer AVDC timing from the output canvas. The ROM's `IR4 = 0x99`
-decodes to 26 active rows and `IR0 = 0xD0` decodes to 11 scan lines per
-character row. The `1080x624` framebuffer is the emulator's common monitor
-composition space, not a literal decode of those two registers.
+The monitor figures above describe the 525-line family. The Partner user
+manual gives 50 Hz in Appendix A. In the emulated GDP-master configuration,
+the EF9367 format pins select the scan format. The AVDC's free-running
+line takes 63 µs at 80 columns or 63.3 µs at 132 columns. The clock gate
+and ACLL input synchronize text to the EF9367.
 
 ### BIOS Code Analysis – PIO and Display Setup
 
@@ -42,14 +35,13 @@ Key observations from ROM and emulator tracing:
   but they use separate memory/state.
 - Clearing GDP graphics does not clear AVDC text memory, and vice versa.
 
-### Display Composition Model (Validated)
+### Display composition
 
-- Full visible raster: **1080 x 624** (the 80-column text line, 80 x 9 dots at
-  16 MHz, is 1080 periods of 24 MHz; 132 columns take 1056 and are centered)
-- GDP graphics plane (EF9367): **1024 x 512**, centered in the full raster.
-- AVDC text plane (SCN2674): logical **132 x 26** characters in the full raster space
-  (8 x 12 character cells for geometry/composition).
-- Final monitor output is a composition of both planes.
+The ROM's `IR4 = 0x99` selects 26 active rows and `IR0 = 0xD0` selects
+11 scan lines per character row. The same 1080 × 624 monitor window
+captures any programmed geometry. See
+[Monitor scanout and porch experiments](GDP-AVDC-CMAC-TIMING.md#monitor-scanout-and-porch-experiments)
+for the effect of sync timing on image position.
 
 ### EF9367 Runtime Mode Changes (Observed in Probe)
 

@@ -29,6 +29,10 @@ void panels::render_ef9367(partner &emu, bool *p_open)
     ImGui::Text("Mode: %s  logical=%dx%d",
                 ef.mode_512_lines ? "1024x512" : "1024x256",
                 1024, logical_h);
+    ImGui::Text("Video: %u lines, %s, scan line %u, CK %u",
+                ef.timing_525 ? 525u : 625u,
+                ef.mode_512_lines ? (ef.odd_field ? "odd" : "even") : "non-interlaced",
+                unsigned(ef.scan_ctr / EF9367_LINE_CK), unsigned(ef.scan_ctr % EF9367_LINE_CK));
     ImGui::Text("Banks: read=%u write=%u scroll=%d",
                 (unsigned)(ef.read_bank & 1u),
                 (unsigned)(ef.write_bank & 1u),

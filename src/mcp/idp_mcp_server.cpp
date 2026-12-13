@@ -639,17 +639,12 @@ idp_mcp_server::captured_screen idp_mcp_server::capture_screen(
     int source_row_step = 1;
     if (!include_border) {
         if (auto *gdp = dynamic_cast<partner_gdp *>(&machine_)) {
-            // The AVDC text mode occupies the complete 1080x624 monitor
-            // raster. GDP graphics are centered within it at 1024x512, so
-            // "border" means only the AVDC/GDP geometry difference.
-            constexpr int graphics_width = 1024;
-            constexpr int physical_graphics_height = 512;
-            const bool mode_512_lines = gdp->get_ef9367().mode_512_lines;
-            source_x = (source_width - graphics_width) / 2;
-            source_y = (source_height - physical_graphics_height) / 2;
-            source_width = graphics_width;
-            source_height = mode_512_lines ? physical_graphics_height : 256;
-            source_row_step = mode_512_lines ? 1 : 2;
+            const auto crop = gdp->get_graphics_window();
+            source_x = crop.x;
+            source_y = crop.y;
+            source_width = crop.width;
+            source_height = crop.height;
+            source_row_step = crop.row_step;
         }
     }
 

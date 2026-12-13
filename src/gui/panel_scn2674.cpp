@@ -43,6 +43,12 @@ void panels::render_scn2674(partner &emu, bool *p_open)
                 avdc.cursor_enabled ? "ON" : "OFF",
                 avdc.use_row_table ? "ON" : "OFF");
 
+    static constexpr const char *buffers[] = {"independent", "transparent", "shared", "row"};
+    ImGui::Text("Buffer %s    DMA %s    bus phase %u", buffers[avdc.buffer_mode],
+                avdc.row_transfer ? "active" : "idle", avdc.bus_phase);
+    ImGui::Text("Row %u    scan %u    LA %u    double %u    field %s",
+                avdc.current_row, avdc.current_scan, avdc.current_line_address,
+                avdc.current_double_mode, avdc.odd_field ? "odd" : "even");
     ImGui::Text("Config: rows=%u cols=%u scanlines/char=%u scroll_lines=%u",
                 (unsigned)avdc.rows_per_screen,
                 (unsigned)avdc.chars_per_row,
@@ -66,6 +72,10 @@ void panels::render_scn2674(partner &emu, bool *p_open)
                         ? "sync+video" : "sync-only")
                     : "");
 
+    ImGui::Text("Horizontal (CCLK)   front %u   sync %u   back %u",
+                avdc.hfront_porch, avdc.hsync_width, avdc.hback_porch);
+    ImGui::Text("Vertical (lines)    front %u   sync %u   back %u",
+                avdc.vfront_porch, avdc.vsync_width, avdc.vback_porch);
     ImGui::Text("Pointers: start1=%04X start2=%04X start2_start=%04X",
                 avdc.start1_addr & 0x3FFFu,
                 avdc.start2_addr & 0x3FFFu,
@@ -96,18 +106,18 @@ void panels::render_scn2674(partner &emu, bool *p_open)
                 avdc.glyph_rom_loaded ? "loaded" : "none");
 
     ImGui::Separator();
-    ImGui::TextUnformatted("IR (0x0..0xF):");
+    ImGui::TextUnformatted("IR (0x0..0xE):");
     draw_ir_row(avdc, 0x0, 8);
-    draw_ir_row(avdc, 0x8, 8);
+    draw_ir_row(avdc, 0x8, 7);
 
     // Row table and VRAM content for last 4 rows (setup rows area).
     ImGui::Separator();
     const int rows = (int)avdc.rows_per_screen;
     const int cols = (int)avdc.chars_per_row;
-    const uint16_t rowtbl = avdc.start2_addr & 0x3FFFu;
+    const uint16_t rowtbl = avdc.start2_addr_start & 0x3FFFu;
     ImGui::Text("Row table @ %04X  cols=%d  rows=%d", rowtbl, cols, rows);
     const int first_show = std::max(0, rows - 4);
-    for (int r = first_show; r < rows && r < 26; r++)
+    for (int r = first_show; r < rows; r++)
     {
         // Read row table entry (little-endian).
         const uint16_t p = (uint16_t)((rowtbl + r * 2) & 0x3FFFu);

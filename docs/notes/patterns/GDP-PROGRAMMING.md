@@ -104,8 +104,6 @@ define emulation rules that match ROM behavior.
   write-bank pixel and returns its active-low sense on port `0x36` bit 7.
 - The renderer combines lit GDP pixels with the AVDC text colors by a logical OR of
   their two-bit levels; see [Text Attributes](GDP-AVDC-CMAC-TIMING.md#text-attributes).
-- Renderer uses centered GDP plane composition inside full display raster.
-- Remaining work is mostly visual parity/detail tuning rather than basic GDP command-path bring-up.
 
 ## Notes
 
@@ -113,14 +111,10 @@ define emulation rules that match ROM behavior.
 - Clearing one plane does not imply clearing the other.
 - GDP pixels are regular green. Over AVDC text they do not simply add brightness:
   they turn a dark green background light green, but leave lit text as it is.
-- The emulator composes both planes in a `1080x624` monitor canvas. This is a
-  render-space convention, not a fixed AVDC register geometry. The 80-column
-  mode uses 80 characters by 9 dots at 16 MHz (1080 canvas pixels); the
-  132-column runtime mode uses 132 characters by 8 dots at 24 MHz (1056
-  pixels, centered); the ROM's
-  `IR0=0xD0` selects 11 AVDC scan lines per active character row.
-- The GDP raster is smaller (`1024x512`) and is centered inside the full
-  `1080x624` monitor raster, at x = 28.
+- The monitor samples both planes in one `1080x624` window. Timing relative
+  to sync determines where each plane appears. Changing AVDC porches can
+  move or clip text while graphics stay in place. See
+  [Monitor scanout and porch experiments](GDP-AVDC-CMAC-TIMING.md#monitor-scanout-and-porch-experiments).
 
 ## ToDo
 

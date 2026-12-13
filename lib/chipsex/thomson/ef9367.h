@@ -34,6 +34,8 @@
     - FM0/FM1: 256/512-line format selects
     - SCRLM: active-low external scroll-latch enable
     - VBLANK: vertical-blank output
+    - SYNC: composite sync. HSYNC/VSYNC expose its separated timing
+      components to the board. All three flags denote active pulses.
 #*/
 #include <stdint.h>
 #include <stdbool.h>
@@ -65,6 +67,10 @@ extern "C" {
 #define EF9367_PIN_MW           (37)
 #define EF9367_PIN_LPCK         (38)
 #define EF9367_PIN_BLANK        (39)
+#define EF9367_PIN_SYNC         (40)
+#define EF9367_PIN_HSYNC        (41)
+#define EF9367_PIN_VSYNC        (42)
+#define EF9367_PIN_ODD          (43)
 
 #define EF9367_RD               (1ULL << EF9367_PIN_RD)
 #define EF9367_WR               (1ULL << EF9367_PIN_WR)
@@ -83,6 +89,10 @@ extern "C" {
 #define EF9367_MW               (1ULL << EF9367_PIN_MW)
 #define EF9367_LPCK             (1ULL << EF9367_PIN_LPCK)
 #define EF9367_BLANK            (1ULL << EF9367_PIN_BLANK)
+#define EF9367_SYNC             (1ULL << EF9367_PIN_SYNC)
+#define EF9367_HSYNC            (1ULL << EF9367_PIN_HSYNC)
+#define EF9367_VSYNC            (1ULL << EF9367_PIN_VSYNC)
+#define EF9367_ODD              (1ULL << EF9367_PIN_ODD)
 
 typedef struct {
     uint8_t command;
@@ -101,6 +111,8 @@ typedef struct {
     bool expect_abs_y;
     uint8_t abs_phase; /* 0=none, 1=xh,2=xl,3=yh,4=yl on cmd-port byte stream */
     uint16_t scan_ctr;    /* exact 1.5 MHz raster phase, in CK cycles */
+    bool timing_525;  /* FMAT driven by CK or inverted CK */
+    bool odd_field;
     bool vblank;
     bool previous_vblank;
     uint8_t irq_latches; /* STATUS bits 4..6 */
@@ -123,6 +135,18 @@ typedef struct {
     uint8_t fb[2][(1024 * 512) / 8];
 } ef9367_t;
 
+/* Timing diagrams 6-63..65. Keep H at a fixed phase, placing the
+   half-line offset in vertical sync on alternate interlaced fields. */
+enum { EF9367_LINE_CK = 96, EF9367_FETCH_CK = 23, EF9367_WORDS = 64 };
+static inline unsigned ef9367_first_line(const ef9367_t *gdp) {
+    return gdp->timing_525 ? 36u : 37u;
+}
+static inline unsigned ef9367_active_lines(const ef9367_t *gdp) {
+    return gdp->timing_525 ? 208u : 256u;
+}
+static inline unsigned ef9367_field_lines(const ef9367_t *gdp) {
+    return (gdp->timing_525 ? 262u : 312u) + (gdp->mode_512_lines && gdp->odd_field);
+}
 void ef9367_init(ef9367_t *gdp);
 void ef9367_reset(ef9367_t *gdp);
 uint64_t ef9367_tick(ef9367_t *gdp, uint64_t pins);
@@ -531,17 +555,14 @@ static inline uint32_t _ef9367_block_busy_ticks(const ef9367_t *gdp,
 }
 
 static inline uint32_t _ef9367_clear_busy_ticks(const ef9367_t *gdp) {
-    /* Partner ties FMAT to CK for 525-line synchronization. A field is 262.5
-       lines of 96 CK (25,200 CK), and the screen scan begins at the next VB
-       falling edge before scanning one non-interlaced field or two
-       interlaced fields. */
-    const uint32_t field_ck = 25200u;
-    const uint32_t vb_falling_ck = 36u * 96u;
+    const uint32_t field_ck = ef9367_field_lines(gdp) * EF9367_LINE_CK;
+    const uint32_t vb_falling_ck = ef9367_first_line(gdp) * EF9367_LINE_CK;
     const uint32_t until_vb_falling = (gdp->scan_ctr < vb_falling_ck)
-        ? (vb_falling_ck - (uint32_t)gdp->scan_ctr)
-        : (field_ck - (uint32_t)gdp->scan_ctr + vb_falling_ck);
-    const uint32_t fields = gdp->mode_512_lines ? 2u : 1u;
-    return _ef9367_ck_to_busy_ticks(gdp, until_vb_falling + fields * field_ck);
+        ? vb_falling_ck - gdp->scan_ctr
+        : field_ck - gdp->scan_ctr + vb_falling_ck;
+    const uint32_t scan_ck = gdp->mode_512_lines
+        ? (gdp->timing_525 ? 525u : 625u) * EF9367_LINE_CK : field_ck;
+    return _ef9367_ck_to_busy_ticks(gdp, until_vb_falling + scan_ck);
 }
 
 void ef9367_init(ef9367_t *gdp) {
@@ -567,6 +588,8 @@ void ef9367_reset(ef9367_t *gdp) {
     gdp->expect_abs_y = false;
     gdp->abs_phase = 0;
     gdp->scan_ctr = 0;
+    gdp->odd_field = false;
+    gdp->timing_525 = false;
     gdp->vblank = true;
     gdp->previous_vblank = true;
     gdp->irq_latches = 0;
@@ -671,14 +694,13 @@ void ef9367_set_board_inputs(ef9367_t *gdp, uint64_t pins) {
     gdp->xor_mode = (pins & EF9367_XORM) != 0;
     const uint8_t format = (uint8_t)(((pins & EF9367_FM0) ? 1u : 0u) |
                                      ((pins & EF9367_FM1) ? 2u : 0u));
-    if (format == 0u) {
-        gdp->mode_512_lines = false;
-    } else if (format == 3u) {
-        gdp->mode_512_lines = true;
-    } else {
-        /* Mixed values occur while the two PIO outputs settle. */
-        gdp->mode_512_lines = (format & 1u) != 0u;
-    }
+    /* The two steady FMAT levels select 625-line video. Opposite
+       levels on the two clock phases select CK or inverted CK. */
+    gdp->mode_512_lines = (format & 1u) != 0u;
+    gdp->timing_525 = format == 1u || format == 2u;
+    if (!gdp->mode_512_lines) gdp->odd_field = false;
+    if (gdp->scan_ctr >= ef9367_field_lines(gdp) * EF9367_LINE_CK)
+        gdp->scan_ctr = 0;
     if (pins & EF9367_SCROLL_LOAD) {
         gdp->scroll_latch = EF9367_GET_DATA(pins);
     }
@@ -686,27 +708,21 @@ void ef9367_set_board_inputs(ef9367_t *gdp, uint64_t pins) {
 }
 
 static inline bool _ef9367_memory_cycle_free(const ef9367_t *gdp) {
-    /* The 525-line timing diagram is 96 CK per line. ALL is low during the
-       64-cycle memory window beginning after 23 CK. In normal write mode
-       that window is occupied by display on lines 36..243 and by the three
-       four-line vertical-blank refresh periods shown in the datasheet. */
-    const uint16_t line = (uint16_t)(gdp->scan_ctr / 96u);
-    const uint16_t phase = (uint16_t)(gdp->scan_ctr % 96u);
-    if ((phase < 23u) || (phase >= 87u))
+    const unsigned line = gdp->scan_ctr / EF9367_LINE_CK;
+    const unsigned phase = gdp->scan_ctr % EF9367_LINE_CK;
+    if (phase < EF9367_FETCH_CK || phase >= EF9367_FETCH_CK + EF9367_WORDS)
         return true;
-
-    const bool refresh = ((line >= 10u) && (line <= 13u)) ||
-                         ((line >= 26u) && (line <= 29u)) ||
-                         ((line >= 248u) && (line <= 251u));
-    const bool display = ((gdp->cr1 & 0x04u) == 0u) &&
-                         (line >= 36u) && (line <= 243u);
+    const unsigned last_refresh = gdp->timing_525 ? 248u : 298u;
+    const bool refresh = (line >= 10 && line <= 13) || (line >= 26 && line <= 29)
+                      || (line >= last_refresh && line < last_refresh + 4);
+    const bool display = !(gdp->cr1 & 4u) && !gdp->vblank;
     return !refresh && !display;
 }
 
 static inline void _ef9367_advance_master_tick(ef9367_t *gdp, bool lpck) {
     /* Advance exactly one 4 MHz Partner master tick. EF CK is QD from the
        board's 24 MHz video-clock counter, so it advances three times per
-       eight Partner ticks. The 525-line field contains 25,200 EF CK cycles. */
+       eight Partner ticks. */
     const bool was_ready = gdp->ready && (gdp->busy_ticks == 0);
     if (gdp->busy_ticks)
         gdp->busy_ticks--;
@@ -716,15 +732,16 @@ static inline void _ef9367_advance_master_tick(ef9367_t *gdp, bool lpck) {
         gdp->ck_phase = (uint8_t)(gdp->ck_phase - 8u);
         ck_edge = true;
         gdp->scan_ctr++;
-        if (gdp->scan_ctr >= 25200u)
+        if (gdp->scan_ctr >= ef9367_field_lines(gdp) * EF9367_LINE_CK) {
             gdp->scan_ctr = 0;
+            gdp->odd_field = gdp->mode_512_lines && !gdp->odd_field;
+        }
     }
 
-    /* The active 208-line window begins at VB's falling edge on line 36.
-       VB rises again after line 243 and remains high across field wrap. */
     gdp->previous_vblank = gdp->vblank;
-    gdp->vblank = (gdp->scan_ctr < (36u * 96u)) ||
-                  (gdp->scan_ctr >= (244u * 96u));
+    const unsigned first = ef9367_first_line(gdp);
+    gdp->vblank = gdp->scan_ctr < first * EF9367_LINE_CK ||
+        gdp->scan_ctr >= (first + ef9367_active_lines(gdp)) * EF9367_LINE_CK;
 
     const bool vblank_rising = gdp->vblank && !gdp->previous_vblank;
     if (vblank_rising && (gdp->cr1 & 0x20u))
@@ -739,7 +756,7 @@ static inline void _ef9367_advance_master_tick(ef9367_t *gdp, bool lpck) {
                 segment = 63u;
             const uint16_t line = (uint16_t)(gdp->scan_ctr / 96u);
             gdp->xlp = (uint8_t)(segment << 2);
-            gdp->ylp = (uint8_t)((line - 36u) & 0xFFu);
+            gdp->ylp = (uint8_t)((line - first) & 0xFFu);
             gdp->lightpen_hit = true;
         } else {
             gdp->lightpen_hit = false;
@@ -784,7 +801,18 @@ static inline uint64_t _ef9367_output_pins(const ef9367_t *gdp,
         pins &= ~EF9367_MW;
     else
         pins |= EF9367_MW;
-    if (gdp->vblank || (gdp->cr1 & 0x04u))
+    const unsigned phase = gdp->scan_ctr % EF9367_LINE_CK;
+    const unsigned vertical = gdp->odd_field ? EF9367_LINE_CK / 2u : 0u;
+    const bool h = phase >= 1u && phase < 9u;
+    const bool v = gdp->scan_ctr >= vertical &&
+        gdp->scan_ctr < vertical + 5u * (EF9367_LINE_CK / 2u);
+    pins &= ~(EF9367_SYNC | EF9367_HSYNC | EF9367_VSYNC | EF9367_ODD);
+    if (h) pins |= EF9367_HSYNC;
+    if (v) pins |= EF9367_VSYNC;
+    if (gdp->odd_field) pins |= EF9367_ODD;
+    if (v ? (phase % (EF9367_LINE_CK / 2u) < 40u) : h) pins |= EF9367_SYNC;
+    if (gdp->vblank || (gdp->cr1 & 0x04u) ||
+        phase < EF9367_FETCH_CK || phase >= EF9367_FETCH_CK + EF9367_WORDS)
         pins |= EF9367_BLANK;
     else
         pins &= ~EF9367_BLANK;
@@ -796,8 +824,7 @@ uint64_t ef9367_tick(ef9367_t *gdp, uint64_t pins) {
 
     if ((pins & EF9367_RESET) == 0) {
         ef9367_reset(gdp);
-        pins |= EF9367_IRQ | EF9367_MW | EF9367_BLANK | EF9367_VBLANK;
-        return pins;
+        return _ef9367_output_pins(gdp, pins);
     }
 
     _ef9367_advance_master_tick(gdp, (pins & EF9367_LPCK) != 0);

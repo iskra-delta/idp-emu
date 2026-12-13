@@ -19,10 +19,13 @@ public:
     static constexpr size_t KEY_FIFO_CAPACITY = 64;
 
     explicit partner_gdp(const std::string &rtc_nvram_path = "partner_cmos.bin");
+    ~partner_gdp() override;
 
     void reset() override;
     void tick() override;
     void render_to(display &disp);
+    struct graphics_window { int x, y, width, height, row_step; };
+    graphics_window get_graphics_window() const;
     bool key_input(uint8_t ch);
     bool keyboard_input_ready() const;
     size_t pending_key_count() const;
@@ -80,11 +83,8 @@ private:
     uint64_t avdc_char_nonspace_wr_cnt_ = 0;
     std::array<uint64_t, 256> avdc_char_hist_{};
     uint8_t gdp_scroll_ = 0; // external GDP scroll latch (port 0x36 write)
-    bool avdc_takeover_ = false;
-    uint16_t avdc_rowtbl_base_cache_ = 0;
-    bool avdc_rowtbl_base_cache_valid_ = false;
-    bool avdc_rowtbl_be_cache_ = false;
-    int avdc_rowtbl_bias_cache_ = 0;
+    struct scanout;
+    std::unique_ptr<scanout> video_;
     std::deque<uint8_t> key_fifo_{};
     partner_gdp_keyboard keyboard_{};
     uint64_t gdp_video_pio_pins_ = 0;

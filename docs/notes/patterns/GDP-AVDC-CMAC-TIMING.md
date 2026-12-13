@@ -29,6 +29,7 @@ The implementation references are:
 - `lib/chipsex/thomson/ef9367.h`
 - `lib/chipsex/signetics/scn2674.h`
 - `src/partner_gdp.cpp`
+- `src/gdp_monitor.hpp`
 - `tests/test_ef9367.cpp`
 - `tests/test_scn2674.cpp`
 - `tests/test_partner_gdp_memacc.cpp`
@@ -57,9 +58,23 @@ master_ticks = ceil((8*N - p) / 3)
 Do not replace this with `ceil(8*N/3)` per command: doing so discards phase
 and introduces cumulative timing drift.
 
-The EF raster is 96 CK per monitor line. In the modeled 525-line mode one
-field is 262.5 lines, or 25,200 CK. The raster phase used for long commands is
-therefore modulo 25,200 CK.
+Each line spans 96 CK (64 µs). The EF9367 timing diagrams on pages
+6-63 through 6-65 of the [local datasheet](../../datasheets/EF9367_SGS-Thomson.html#p6-63)
+give the sync, blanking and memory windows. The chip uses the same counter for
+composite sync, scanout, VB, IRQ, light pen, memory arbitration and clear timing.
+
+| FM1:FM0 | Modeled FMAT | Lines per field | Active lines per field |
+| --- | --- | --- | --- |
+| 00 | low | 312 | 256 |
+| 11 | high | 312 then 313 | 256 |
+| 01 | CK | 262 then 263 | 208 |
+| 10 | inverted CK | 262 | 208 |
+
+The two steady levels match the Partner's 256- and 512-line modes. The
+mapping of mixed PIO levels to the two clock polarities assumes FM0 selects
+interlace. This part of the PAL logic needs board verification. Interlaced
+sync starts halfway through the first line of every other field, giving
+exactly 312.5 or 262.5 lines between vertical edges.
 
 ### AVDC and CMAC clocks
 
@@ -82,11 +97,12 @@ For the Partner's SCB2675B:
 PIO B bit 7 selects `DCLK`: zero selects 16 MHz and one selects 24 MHz
 (Partner user manual, Appendix D, port 32h bit 7: "24 / 16 MHz text video
 clock").
-The firmware's AVDC timing confirms it: 80 columns use 112 character times of
-9 dots per line, which at 16 MHz is 63 us, the same as the 132-column line
-(190 x 8 dots at 24 MHz = 63.3 us); about 309 lines then give the 50 Hz frame
-of Appendix A. An earlier schematic reading gave 18 MHz (a 56 us line and a
-58 Hz frame); the manual supersedes it.
+The firmware programs free-running line durations of 63 µs
+(112 × 9 dots at 16 MHz) and 63.333 µs (190 × 8 at 24 MHz).
+The GDP board gates DCLK at AHSYNC until GDPSYNC releases it.
+With horizontal lock, both lines take 64 µs. The CMAC divider and
+AVDC pause together. The CPU and EF9367 continue running.
+
 The emulator advances both DCLK and CCLK with fractional accumulators relative
 to the 4 MHz master tick. PIO writes change the live clock; they are not merely
 renderer width hints.
@@ -160,7 +176,7 @@ PIO Port A provides Partner board controls outside the EF9367:
 | 0 | `RBNK` | displayed/read page |
 | 1 | `WBNK` | page modified by drawing |
 | 2 | `XORM` | toggle plotted memory bits |
-| 3, 4 | `FM0`, `FM1` | Partner format controls: `00` = 256 logical lines, `11` = 512; mixed values are transitional |
+| 3, 4 | `FM0`, `FM1` | Partner format controls: `00` = 256 logical lines, `11` = 512; see the FMAT table for mixed levels |
 | 5 | — | no EF status input on Port A |
 | 6 | — | no AVDC status input on Port A |
 | 7 | `SCRLM` | active-low external scroll enable |
@@ -183,7 +199,7 @@ with the phase-aware formula above.
 | Printable character `0x20..0x7F` | `6P * 8Q = 48PQ` | Includes the one-dot inter-character spacing in the six-dot cell. |
 | Solid block `0x0A` | `48PQ` | Draws `5P x 8Q`, then advances by the normal `6P` character pitch; timing includes the sixth spacing column. |
 | Solid block `0x0B` | `16PQ` | `4P * 4Q`. |
-| Clear/reset/scan `0x04`, `0x06`, `0x07`, `0x0C` | wait to next VB falling edge + 25,200 or 50,400 CK | One field in 256-line/non-interlaced format; two fields in 512-line/interlaced format. |
+| Clear/reset/scan `0x04`, `0x06`, `0x07`, `0x0C` | wait to next VB falling edge + one progressive field or one interlaced frame | One field in 256-line/non-interlaced format; two fields in 512-line/interlaced format. |
 | Direct memory request `0x0F` | wait for next free memory cycle + 1 CK | READY is low while pending and while `MW` is active. The worst normal-display wait is 64 CK. |
 
 For standard vectors, `steps` and `dots` are:
@@ -209,10 +225,10 @@ Examples at phase zero:
 | Oblique vector with `max(dx,dy)=100` | 105 | 280 |
 | Character at `P=Q=1` | 48 | 128 |
 | `4x4` block at `P=Q=1` | 16 | 43 |
-| Clear issued at raster reset | 53,856 | 143,616 |
+| Clear issued at raster reset | 63,552 | 169,472 |
 
-The clear example consists of 3,456 CK to the modeled VB falling edge at line
-36, followed by 50,400 CK of scanning.
+The clear example consists of 3,552 CK to VB falling at line 37, followed
+by 60,000 CK of interlaced scanning in the 625-line mode.
 
 Rendering/memory mutation currently happens atomically when the command is
 accepted; READY remains low for the duration above. Thus CPU-visible command
@@ -221,11 +237,11 @@ are not yet exposed.
 
 ### Direct graphics-memory access and the port `0x36` pixel latch
 
-In the 525-line timing diagram, each line is 96 EF clocks. The collective
-display-memory interval begins after 23 CK and lasts 64 CK. During active
-display lines 36 through 243, `ALL` is low over that interval. The same
-64-cycle interval is occupied by refresh on vertical-blank lines 10 through
-13, 26 through 29, and 248 through 251. Command `0x0F` waits until `ALL` is
+Each collective memory interval starts at CK 23 and lasts 64 CK.
+In 625-line mode display occupies lines 37 through 292 and refresh occupies
+lines 10–13, 26–29 and 298–301. In 525-line mode display occupies lines
+36 through 243 and the last refresh moves to lines 248–251.
+Command `0x0F` waits until `ALL` is
 high, asserts active-low `MW` for one complete free CK, and raises READY only
 after that CK has ended.
 
@@ -323,18 +339,11 @@ AVDC status bit 5 (`RDFLG`) is an independent handshake and must still be
 checked before changing a cursor/pointer address or issuing another delayed
 command.
 
-For the BIOS-derived 11-scan-line modes, the ideal edge-to-edge budgets are:
-
-| Mode | CCLK | CCLK/line | `RESTRICT=0` safe span (10 lines) | Ordinary-row `RESTRICT=1` span |
-| --- | ---: | ---: | ---: | ---: |
-| 80 columns, PIO `0x65` | 2 MHz | 112 | 1120 CCLK = 560 us = 2240 Z80 T-states | 112 CCLK = 56 us = 224 T-states |
-| 132 columns, PIO `0xC4` | 3 MHz | 190 | 1900 CCLK = 633.333 us = 2533.333 Z80 T-states | 190 CCLK = 63.333 us = 253.333 Z80 T-states |
-
-The CPU samples the falling transition with an I/O instruction and still has
-loop/function-return overhead, so software must not treat the tabulated
-T-state count as an exact usable instruction budget. For a custom mode with
-`L` scan lines per field/character row, the ideal safe interval is
-`(L-1) * Htotal / CCLK`; repeat the access wait before that interval expires.
+During horizontal lock both BIOS modes have a ten-line safe span of
+640 µs (2,560 Z80 T-states) and a one-line restriction of 64 µs (256
+T-states). Software should allow for polling and return overhead. For
+other modes the interval covers one fewer than the programmed number
+of scan lines per character row. Its duration includes DCLK holds.
 
 Safe duration and `avdc_wait_access()` latency are different quantities. The
 routine does not merely wait while the signal is high. Even if called while
@@ -347,18 +356,10 @@ RESTRICT=0  safe     RESTRICT=0  RESTRICT=1, unsafe  RESTRICT=0, return
 ```
 
 Consequently, a call made at a random time normally waits between almost zero
-and one complete character-row period. The ordinary-row periods are:
-
-| Mode | One complete 11-scan-line character row |
-| --- | ---: |
-| 80 columns | 1232 CCLK = 616 us = 2464 Z80 T-states |
-| 132 columns | 2090 CCLK = 696.667 us = 2786/2787 Z80 T-states |
-
-The one interval crossing the bottom of the screen also includes the 25-line
-vertical blank (`VFP + VSYNC + VBP = 4 + 7 + 14`). From line zero of the last
-active row to line zero of the next field it is 36 scan lines: 2.016 ms or
-8064 T-states in 80-column mode, and 2.280 ms or 9120 T-states in 132-column
-mode. This is still not a wait for a complete screen refresh.
+and one complete character-row period. An ordinary 11-line row takes
+704 µs (2,816 T-states) in either BIOS mode. Across the bottom of the
+screen the nominal 25 blank lines and any ACLL extension are added.
+For 312 and 313 lines per field this gives 37 and 38 lines respectively.
 
 Every `avdc_write_at_pointer()` or `avdc_write_at_cursor()` call in the
 supplied library invokes this alignment routine. Successive character writes
@@ -386,8 +387,8 @@ settles at approximately one completed character per scan line:
 
 | Mode | Repeated CPU write cadence | Ten-line maximum | Conservative C burst |
 | --- | ---: | ---: | ---: |
-| 80 columns | about 112 CCLK = 224 T-states = 56 us/character | 10 characters | 9 characters |
-| 132 columns | about 190 CCLK = 253.333 T-states = 63.333 us/character | 10 characters | 9 characters |
+| 80 columns | 112 CCLK plus hold = 256 T-states = 64 µs/character | 10 characters | 9 characters |
+| 132 columns | 190 CCLK plus hold = 256 T-states = 64 µs/character | 10 characters | 9 characters |
 
 Ten is valid only for a cycle-counted sequence that starts immediately after
 the falling `RESTRICT` edge, has the next command pending before each blank,
@@ -479,6 +480,60 @@ The CMAC delays video/BLANK by three CCLK relative to AVDC sync. Therefore the
 physical CMAC video front porch is three CCLK shorter, and its back porch three
 CCLK longer, than the values at the AVDC pins.
 
+### Monitor scanout and porch experiments
+
+The emulator models the GDP-master wiring on sheets 8, 12 and 14 of
+[the board drawings](../../vendor/Graficna_kartica.pdf). It assumes
+SH11 selects GDPSYNC, SH5 selects AHSYNC and SH2 feeds separated vertical
+sync to MASTER (the SCN2674 ACLL input). Actual jumper populations and
+the [video stabilization modification](https://github.com/iskra-delta/PartnerGDP#video-output-stabilization-mod)
+can differ. The emulator models the original clock gate.
+
+1. The EF9367 emits composite sync and blanking. The memory path loads
+   one 16-bit word per active CK and serializes it one CK later.
+2. IC1 holds the text clock on the rising edge of AHSYNC until GDPSYNC.
+   The vertical separator treats one R27 × CK50 interval (22 µs) as
+   the switching delay. This approximation rejects ordinary horizontal
+   pulses and bridges the serrations within broad sync.
+3. A low ACLL at the end of the programmed front porch repeats its last
+   line. When ACLL goes high the AVDC can begin vertical sync at the
+   next line boundary. Increasing VFP can consume the extra wait, or
+   miss an entire sync window. Removing AVDC HSYNC leaves EF video running.
+4. Character data, attributes, cursor, glyphs and blanking pass through
+   three clocked CMAC stages. The controller supplies the display address
+   and glyph line for each character clock.
+
+The monitor receives sync edges and timed video. It measures the line
+period, detects half-line phase and weaves the most recent two interlaced
+fields. Progressive lines are repeated. Its single 1080 × 624 aperture
+starts 14.625 µs after horizontal sync assertion and nine lines after
+vertical sync. These are position adjustments shared by every input.
+A half pixel is one 48 MHz period. For locked text the first dot arrives
+after `(HSYNC + HBP + 3) × dots_per_character` dot periods. Changing
+the number of active rows or columns never recenters the picture.
+
+| Source | First dot from horizontal sync in 24 MHz periods | Screen x | Screen y |
+| --- | ---: | ---: | ---: |
+| 80 columns | 351 | 0 | 26 |
+| 132 columns | 368 | 17 | 26 |
+| EF graphics in 625-line mode | 368 | 17 | 56 |
+
+These are model predictions. Analog jitter, monitor lock limits, exact
+propagation delays and PAL behavior have not been measured. Before any
+clocks have run the debugger retains a centered memory preview. MCP
+borderless captures use the first graphics word of the captured field.
+
+To test the porches, write `12h` to port `39h` to select IR2 and write
+two bytes to port `38h`. Allow three AVDC fields for both monitor fields
+to settle. The panel reports the AVDC settings before the CMAC delay.
+Restore the original bytes using the same sequence.
+
+| Mode | Original IR2, IR3 | Trial IR2, IR3 | Expected text displacement |
+| --- | --- | --- | --- |
+| 80 columns, row table | `8D 05` | `8E 23` | 54 pixels right, 8 pixels up |
+| 80 columns, linear | `0D 05` | `0E 23` | 54 pixels right, 8 pixels up |
+| 132 columns, row table | `BF 05` | `BE 23` | 32 pixels left, 8 pixels up |
+
 ### Screen starts, wraparound, row tables, splits, and scrolling
 
 At the first scan line of a field, screen-start 1 is copied to the row-start
@@ -509,10 +564,24 @@ during the blank before a new row and advances screen-start 2 by two. When IR0
 bit 7 is set, entry bits 15:14 also supply the row's double mode. The two fetch
 CCLKs own the display bus and delay any competing AVDC memory command.
 
+The standalone chip leaves SSR2 advancing until software reloads it.
+For compatibility with Partner CP/M, the emulated board restores the
+programmed table origin at the start of vertical blank. This is visible
+on SSR2 reads. Software can still redirect the table during retrace or
+before the next row fetch. This reload is a compatibility assumption.
+
+With IR0 bit 7 clear, IR14 selects the double mode at each split. A
+double-height top alternates with a bottom until the next split. The
+CMAC discards odd character positions in double width. Split 2 changes
+the double mode on its own row, while the SSR2 reload applies to the
+following row.
+
 With both IR12 bit 7 and IR13 bit 7 set, IR14 bits 3:0 offset the line address
 inside the scrolling region. The first and last rows become complementary
 partial rows so the total active scan-line count stays constant. IR11 bits 7
-and 6 may force the corresponding partial row's line address to zero.
+and 6 may force the corresponding partial row's line address to zero. The
+incoming partial row consumes one table entry and receives the second
+split interrupt. The fixed row below it uses the next entry.
 
 ### Interlace cases
 
@@ -529,12 +598,51 @@ There are two character-generator connections:
 - **Interlaced sync and video:** ODD is used as the least-significant character
   line bit and LA0..LA2 provide the remaining bits. The emulator line address
   is `2*field_scan + odd`, interleaving even and odd glyph rows and doubling
-  full-frame character density.
+  full-frame character density. Only the low four address bits reach
+  the character generator.
 
 The emulator represents the odd field with one additional whole raster-line
 slot, equivalent over two fields to the two half-line porch additions. This
 preserves the alternating half-line phase without requiring a half-CCLK
 internal coordinate.
+
+On the Partner, IC26 on sheet 11 of the [GDP drawings](../../vendor/Graficna_kartica.pdf)
+latches DA4 through DA7 into CH0 through CH3. This selects sync-only
+interlace. The emulator approximates the observed dark alternate lines
+by retaining one field of interlaced text at a time. Each retrace replaces
+that field. Graphics retain their own EF9367 scan pattern. The phosphor
+decay and relative field phases still need comparison with a physical CRT.
+
+To test, select IR1 by writing `11h` to `39h`, then write `AFh` in the
+standard 80-column mode or `BEh` in 132-column mode to `38h`. Restore
+`2Fh` or `3Eh` respectively. In a custom mode change only bit 7 of the
+value originally programmed. A solid vertical text stroke spanning
+26 rows of 11 lines lights 286 alternating lines per field. Restoring
+the original value lights 572 lines after the next two fields.
+
+### Buffer modes and bus ownership
+
+IR0 bits 1 and 0 select the functions of CTRL1 through CTRL3. The chip
+model exposes asserted signals as set bits, including active-low signals.
+The timing model operates in whole character clocks. See figures 3–11
+of the [SCN2674 specification](../../vendor/Signetics_1986_SCN2674_AVDC_pp134-165.pdf).
+
+| IR0 bits | Mode | Memory access |
+| --- | --- | --- |
+| 00 | Independent | WDB and RDB strobe transfers between the interface latches and display RAM. BCE enables RAM. |
+| 01 | Transparent | A pending PBREQ waits for blanking. Table fetches take priority. BEXT releases the address bus before BACK acknowledges access. |
+| 10 | Shared | PBREQ blanks the rest of the line and starts the grant immediately. A late release can blank the next line too. |
+| 11 | Row buffer | BREQ announces a row transfer. MBC controls DMA of character and attribute bytes on the first scan. Subsequent scans reuse those bytes. |
+
+Master reset selects row buffer mode. The Partner ROM programs independent
+mode to use the latches at `34h` and `35h`. The board has no CPU mapping
+for direct shared display RAM or connection from BREQ to a CPU bus hold.
+The generic chip tests supply PBREQ directly. The emulated row buffer
+uses display RAM as its DMA source. Switching IR0 does not rewire the Z80.
+
+The emulator accepts delayed memory commands in independent mode and
+cursor increment in every mode. It ignores unsupported memory commands.
+Bitmap graphics can be enabled in independent and transparent modes.
 
 ### AVDC command timing
 
@@ -700,15 +808,10 @@ earlier reading of schematic sheet 10/14 had the CMAC D8 input tied to D7, so
 that the ninth column would repeat the eighth; with dot stretch that made the
 last column look three dots wide, which the real machine does not show.
 
-The 80-column mode's 720 serialized dots occupy 1080 periods of the common
-24 MHz framebuffer raster, which is why the emulator's framebuffer is 1080
-pixels wide (132 columns take 1056 of them and are centered at x = 12; the
-1024-pixel EF9367 plane is centered at x = 28). Vertically both are centered in
-the 624-line raster: the BIOS's 26 rows of 11 scan lines (572 doubled lines)
-start at line 26 and the 512-line EF9367 plane at line 56, so the graphics sit
-in the middle of the text area, as `TEST.COM` on the games disk shows on a real
-Partner (IDP-104). Because the resulting 3:2
-ratio is fractional, the
+The 80-column mode's 720 serialized dots occupy 1080 periods of the
+common 24 MHz framebuffer raster. The 132-column mode uses 1056 periods.
+See the monitor timing section for positions. Because the 16 MHz to
+24 MHz conversion has a fractional ratio, the
 renderer preserves each dot's pixel coverage instead of rounding each edge to
 an integer. Otherwise identical isolated dots alternate between one and two
 full framebuffer pixels according to horizontal phase (most visibly at the
@@ -746,9 +849,14 @@ a cell extends into the first dot period of the next cell.
 - `test_partner_gdp_memacc`: exact 80/132-column `idp-games` init strings,
   DADD13/LL restriction-latch timing, repeated READY inside one safe access
   span, PIO programming, 16/24 MHz and character-width controls and the
-  resulting 51 Hz field, UDG wiring, PIO B bit 0 dot stretch (and attribute
+  resulting 50 Hz class field, UDG wiring, PIO B bit 0 dot stretch (and attribute
   bit 3 having no effect), the 1080-pixel raster, page selection, XOR, and
-  scroll interaction.
+  scroll interaction. Clocked screen tests cover porch movement in both
+  modes, two custom 90-column timings, a mid-field bank and timing change,
+  composite sync, edge clipping, blanking and independent graphics.
+  They also check alternating text fields with both EF heights, row DMA
+  during a memory change, both automatic splits, double-height character
+  halves and a scrolled row table with a fixed footer.
 
 When changing timing, test both raw chip-clock counts and their board-level
 conversion. A visually plausible screenshot is not sufficient evidence that

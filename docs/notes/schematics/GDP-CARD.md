@@ -57,7 +57,8 @@ RAM, and board glue. Compare it with:
   connection. These signals are not PIO Port A bits 5 and 6.
 - The GDP-local PIO continues the motherboard expansion daisy chain and is the
   lowest-priority fitted interrupt device.
-- EF9367 `VB` is derived from the 525-line, 1.5 MHz raster timing. `MW`, light
+- EF9367 `VB` follows the 1.5 MHz raster and the format selected by the
+  `FMAT` pins (525 or 625 lines, interlaced or progressive). `MW`, light
   pen, `BLANK`, interrupt status, format, bank, XOR, and scroll signals now
   retain their distinct board-level roles.
 - The direct graphics-memory read path is one bit wide. IC68/IC70 reduce the

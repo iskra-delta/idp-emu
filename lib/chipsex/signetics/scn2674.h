@@ -61,6 +61,7 @@ extern "C" {
 #define SCN2674_PIN_LINE_ZERO   (38)
 #define SCN2674_PIN_ODD         (39)
 #define SCN2674_PIN_LAST_LINE   (40)
+#define SCN2674_PIN_ACLL_LOW    (41) /* AC line lock, pulled high if unconnected */
 
 #define SCN2674_RD              (1ULL << SCN2674_PIN_RD)
 #define SCN2674_WR              (1ULL << SCN2674_PIN_WR)
@@ -79,6 +80,34 @@ extern "C" {
 #define SCN2674_LINE_ZERO       (1ULL << SCN2674_PIN_LINE_ZERO)
 #define SCN2674_ODD             (1ULL << SCN2674_PIN_ODD)
 #define SCN2674_LAST_LINE       (1ULL << SCN2674_PIN_LAST_LINE)
+#define SCN2674_ACLL_LOW        (1ULL << SCN2674_PIN_ACLL_LOW)
+
+/* Logical assertions of the multiplexed CTRL pins. PBREQ is an input.
+   The other names describe outputs in the selected IR0 buffer mode. */
+#define SCN2674_PBREQ           (1ULL << 42)
+#define SCN2674_BEXT            (1ULL << 43)
+#define SCN2674_BACK            (1ULL << 44)
+#define SCN2674_BREQ            (1ULL << 45)
+#define SCN2674_MBC             (1ULL << 46)
+#define SCN2674_WDB             (1ULL << 47)
+#define SCN2674_RDB             (1ULL << 48)
+#define SCN2674_BCE             (1ULL << 49)
+#define SCN2674_DOUBLE_WIDTH    (1ULL << 50)
+#define SCN2674_CTRL_OUTPUTS    (SCN2674_BEXT | SCN2674_BACK | SCN2674_BREQ | \
+                                 SCN2674_MBC | SCN2674_WDB | SCN2674_RDB | \
+                                 SCN2674_BCE | SCN2674_DOUBLE_WIDTH)
+
+enum {
+    SCN2674_INDEPENDENT, SCN2674_TRANSPARENT, SCN2674_SHARED, SCN2674_ROW_BUFFER
+};
+
+typedef struct {
+    uint16_t row;              /* sequential source row, including partial rows */
+    uint8_t scan;
+    bool row_start;
+    bool top_partial;
+    bool bottom_partial;
+} scn2674_scanline_t;
 
 typedef struct {
     uint8_t ir[16];
@@ -113,6 +142,12 @@ typedef struct {
     bool double_height_width_enabled;
     bool composite_sync_enabled;
     uint8_t buffer_mode;
+    uint8_t bus_phase;          /* 0 idle, 1 blank, 2 external bus, 3 acknowledged */
+    bool bus_blank;
+    bool row_transfer;
+    uint8_t row_chars[256], row_attrs[256];
+    uint8_t current_double_mode;
+    uint8_t current_scan;       /* before double-height line address conversion */
     bool interlace_enabled;
     bool interlace_sync_and_video;
     uint16_t equalizing_constant;
@@ -133,6 +168,8 @@ typedef struct {
     bool use_row_table;
     bool row_table_pending;
     bool row_table_pending_value;
+    uint8_t table_bytes[2];
+    uint8_t table_count;
     bool cursor_enabled;
     bool split_use_screen2[2];
     bool reset_scanline_counter_on_scrollup;
@@ -160,6 +197,7 @@ typedef struct {
     uint16_t raster_tick_div;
     uint16_t raster_char;
     uint16_t raster_line;
+    uint16_t current_row; /* includes the partial rows under smooth scroll */
     uint8_t current_line_address;
     bool raster_started;
     uint8_t display_enable_pending;
@@ -182,10 +220,17 @@ uint64_t scn2674_tick(scn2674_t *avdc, uint64_t pins);
 uint64_t scn2674_tick_idle(scn2674_t *avdc, uint64_t pins,
                            uint64_t previous_pins);
 uint64_t scn2674_sample_pins(scn2674_t *avdc, uint64_t pins);
+/* External CMAC clock, one rising character edge with no CPU bus cycle. */
+uint64_t scn2674_tick_cclk(scn2674_t *avdc, uint64_t pins);
 void scn2674_set_clock(scn2674_t *avdc, uint32_t master_hz,
                        uint32_t dot_hz, uint8_t dots_per_character);
 void scn2674_set_interlace_video(scn2674_t *avdc, bool enabled);
+scn2674_scanline_t scn2674_scanline(const scn2674_t *avdc, uint16_t line);
+uint8_t scn2674_row_mode(const scn2674_t *avdc, uint16_t row);
+uint8_t scn2674_line_address(const scn2674_t *avdc, scn2674_scanline_t pos,
+                             uint8_t mode, bool odd);
 uint16_t scn2674_display_address(const scn2674_t *avdc, uint32_t offset);
+uint16_t scn2674_display_address_from(const scn2674_t *avdc, uint16_t base, uint32_t offset);
 
 /* convenience wrappers used by board-level code */
 uint8_t scn2674_read(scn2674_t *avdc, uint8_t port);
@@ -288,17 +333,16 @@ static inline bool _scn2674_csync(const scn2674_t *avdc) {
     return _scn2674_hsync(avdc);
 }
 
-typedef struct {
-    uint16_t row;
-    uint8_t scan;
-    bool row_start;
-    bool top_partial;
-    bool bottom_partial;
-} _scn2674_active_pos_t;
+static inline uint8_t _scn2674_scroll(const scn2674_t *avdc) {
+    if (!avdc->scroll_start || !avdc->scroll_end ||
+        avdc->split_register[0] > avdc->split_register[1] ||
+        !avdc->scanlines_per_field_row) return 0u;
+    return avdc->scroll_lines < avdc->scanlines_per_field_row
+        ? avdc->scroll_lines : (uint8_t)(avdc->scanlines_per_field_row - 1u);
+}
 
-static inline _scn2674_active_pos_t
-_scn2674_active_position(const scn2674_t *avdc, uint16_t line) {
-    _scn2674_active_pos_t pos;
+scn2674_scanline_t scn2674_scanline(const scn2674_t *avdc, uint16_t line) {
+    scn2674_scanline_t pos;
     const uint16_t lines = avdc->scanlines_per_field_row
         ? avdc->scanlines_per_field_row : 1u;
     pos.row = (uint16_t)(line / lines);
@@ -307,32 +351,63 @@ _scn2674_active_position(const scn2674_t *avdc, uint16_t line) {
     pos.top_partial = false;
     pos.bottom_partial = false;
 
-    if (avdc->scroll_start && avdc->scroll_end &&
-        avdc->split_register[0] <= avdc->split_register[1]) {
-        const uint32_t first = (uint32_t)avdc->split_register[0] * lines;
-        const uint32_t after = ((uint32_t)avdc->split_register[1] + 1u) * lines;
-        if ((uint32_t)line >= first && (uint32_t)line < after) {
-            const uint16_t scroll = avdc->scroll_lines < lines
-                ? avdc->scroll_lines : (uint16_t)(lines - 1u);
-            const uint32_t shifted = (uint32_t)line - first + scroll;
-            pos.row = (uint16_t)(avdc->split_register[0] + shifted / lines);
+    const uint8_t scroll = _scn2674_scroll(avdc);
+    if (scroll && pos.row >= avdc->split_register[0]) {
+        if (pos.row <= avdc->split_register[1]) {
+            const uint16_t shifted = (uint16_t)(pos.scan + scroll);
+            const bool first = pos.row == avdc->split_register[0] && pos.row_start;
+            pos.row += shifted / lines;
             pos.scan = (uint8_t)(shifted % lines);
-            pos.row_start = ((uint32_t)line == first) || pos.scan == 0u;
+            pos.row_start = first || pos.scan == 0u;
             pos.top_partial = pos.row == avdc->split_register[0];
             pos.bottom_partial = pos.row > avdc->split_register[1];
+        } else {
+            /* The partial bottom row consumed a separate address/table entry. */
+            pos.row++;
         }
     }
     return pos;
 }
 
+/* Double 2 takes effect on the named row, or on the incoming partial
+   row under soft scroll. The SSR2 address change follows that row. */
+uint8_t scn2674_row_mode(const scn2674_t *avdc, uint16_t row) {
+    if (avdc->double_height_width_enabled) return avdc->double_mode[0];
+    const unsigned first = avdc->split_register[0];
+    const unsigned second = avdc->split_register[1] + (_scn2674_scroll(avdc) != 0u);
+    const bool use_second = row >= second && (second >= first || row < first);
+    const unsigned start = use_second ? second : first;
+    if (row < start) return 0u;
+    uint8_t mode = avdc->double_mode[use_second ? 1 : 0];
+    if (mode >= 2u) mode ^= (uint8_t)((row - start) & 1u);
+    return mode;
+}
+
+uint8_t scn2674_line_address(const scn2674_t *avdc, scn2674_scanline_t pos,
+                             uint8_t mode, bool odd) {
+    if ((pos.top_partial && avdc->reset_scanline_counter_on_scrolldown) ||
+        (pos.bottom_partial && avdc->reset_scanline_counter_on_scrollup))
+        return 0u;
+    unsigned scan = pos.scan;
+    if (mode >= 2u) {
+        if (mode == 3u) scan += avdc->scanlines_per_field_row;
+        scan /= 2u;
+    }
+    if (avdc->interlace_enabled && avdc->interlace_sync_and_video)
+        scan = (scan * 2u + odd) & 15u;
+    return (uint8_t)scan;
+}
+
 static inline bool _scn2674_last_line_mux(const scn2674_t *avdc) {
     uint16_t next_line;
-    _scn2674_active_pos_t next;
+    scn2674_scanline_t next;
     if (!_scn2674_hblank(avdc) || _scn2674_vblank(avdc)) return false;
     next_line = (uint16_t)(avdc->raster_line + 1u);
     if (next_line >= _scn2674_visible_lines(avdc)) return false;
-    next = _scn2674_active_position(avdc, next_line);
-    return next.scan + 1u == avdc->scanlines_per_field_row;
+    next = scn2674_scanline(avdc, next_line);
+    return next_line + 1u == _scn2674_visible_lines(avdc) ||
+           next.scan + 1u == avdc->scanlines_per_field_row ||
+           (next.bottom_partial && next.scan + 1u == _scn2674_scroll(avdc));
 }
 
 static inline uint16_t _scn2674_next_display_addr(const scn2674_t *avdc,
@@ -507,13 +582,19 @@ static inline void _scn2674_master_reset(scn2674_t *avdc) {
     avdc->cursor_enabled = false;
     avdc->gfx_enabled = false;
     avdc->gfx_pending = false;
+    avdc->ir[0] |= 3u; /* Master reset selects row buffer mode. */
+    avdc->bus_phase = 0;
+    avdc->bus_blank = avdc->row_transfer = false;
+    avdc->current_double_mode = avdc->current_scan = 0;
     avdc->ir[2] &= 0x7Fu;
     avdc->use_row_table = false;
     avdc->row_table_pending = false;
+    avdc->table_count = 0;
     avdc->raster_char = 0u;
     avdc->raster_tick_div = 0u;
     avdc->raster_line = 0u;
     avdc->raster_started = false;
+    avdc->current_row = 0u;
     avdc->odd_field = false;
     avdc->row_start_addr = avdc->start1_addr;
     avdc->memory_addr = avdc->start1_addr;
@@ -569,12 +650,24 @@ static inline void _scn2674_exec_cmd(scn2674_t *avdc, uint8_t cmd) {
         default:
             break;
     }
-    if (_scn2674_command_is_delayed(cmd)) _scn2674_start_delayed(avdc, cmd);
+    if (_scn2674_command_is_delayed(cmd) &&
+        (avdc->buffer_mode == SCN2674_INDEPENDENT || cmd == 0xA9u))
+        _scn2674_start_delayed(avdc, cmd);
 }
 
 static inline void _scn2674_write_ir(scn2674_t *avdc, uint8_t data) {
     const uint8_t index = avdc->ir_ptr <= 14u ? avdc->ir_ptr : 14u;
     const bool old_row_table = (avdc->ir[2] & 0x80u) != 0u;
+    if (index == 0u && avdc->buffer_mode != (data & 3u)) {
+        avdc->bus_phase = 0u;
+        avdc->bus_blank = avdc->row_transfer = false;
+        if (avdc->delayed_cmd != 0xA9u) {
+            avdc->delayed_cmd = avdc->delayed_phase = 0;
+            avdc->busy_ticks = 0;
+            avdc->delayed_started = false;
+        }
+        if ((data & 3u) >= SCN2674_SHARED) avdc->gfx_enabled = false;
+    }
     avdc->ir[index] = data;
     _scn2674_decode_ir(avdc);
     if (index == 2u) {
@@ -660,6 +753,8 @@ void scn2674_reset(scn2674_t *avdc) {
     memset(avdc->ir, 0, sizeof(avdc->ir));
     memset(avdc->vram, 0x20, sizeof(avdc->vram));
     memset(avdc->attr_vram, 0x00, sizeof(avdc->attr_vram));
+    memset(avdc->row_chars, 0x20, sizeof(avdc->row_chars));
+    memset(avdc->row_attrs, 0, sizeof(avdc->row_attrs));
     avdc->char_latch = 0x20u;
     avdc->attr_latch = 0u;
     avdc->addr_latch = 0u;
@@ -708,18 +803,20 @@ static inline uint32_t _scn2674_blank_clocks_remaining(const scn2674_t *avdc) {
     return 0u;
 }
 
+static inline bool _scn2674_next_row(const scn2674_t *avdc) {
+    const uint16_t line = (uint16_t)(avdc->raster_line + 1u);
+    if (line >= _scn2674_total_lines(avdc)) return true;
+    return line < _scn2674_visible_lines(avdc) && scn2674_scanline(avdc, line).row_start;
+}
+
+static inline bool _scn2674_table_pending(const scn2674_t *avdc) {
+    return avdc->row_table_pending ? avdc->row_table_pending_value : avdc->use_row_table;
+}
+
 static inline bool _scn2674_row_table_fetch_cycle(const scn2674_t *avdc) {
-    uint16_t next_line;
-    _scn2674_active_pos_t next;
-    if (!avdc->display_enabled || !avdc->use_row_table ||
-        _scn2674_vblank(avdc) || !_scn2674_hblank(avdc) ||
-        avdc->raster_char < avdc->chars_per_row ||
-        avdc->raster_char >= avdc->chars_per_row + 2u)
-        return false;
-    next_line = (uint16_t)(avdc->raster_line + 1u);
-    if (next_line >= _scn2674_visible_lines(avdc)) return false;
-    next = _scn2674_active_position(avdc, next_line);
-    return next.row_start;
+    return avdc->display_enabled && _scn2674_table_pending(avdc) &&
+           _scn2674_hblank(avdc) && avdc->raster_char < avdc->chars_per_row + 2u &&
+           _scn2674_next_row(avdc);
 }
 
 static inline void _scn2674_process_delayed(scn2674_t *avdc) {
@@ -776,8 +873,11 @@ static inline void _scn2674_update_blink(scn2674_t *avdc) {
 
 static inline void _scn2674_fetch_row_table(scn2674_t *avdc) {
     const uint16_t p = (uint16_t)(avdc->start2_addr & 0x3FFFu);
-    const uint8_t lo = avdc->vram[p];
-    const uint8_t hi = avdc->vram[(p + 1u) & 0x3FFFu];
+    /* At power-up or after a late display enable there may be no
+       preceding blank. Otherwise consume exactly the bytes sampled there. */
+    const uint8_t lo = avdc->table_count >= 1 ? avdc->table_bytes[0] : avdc->vram[p];
+    const uint8_t hi = avdc->table_count == 2 ? avdc->table_bytes[1] :
+                       avdc->vram[(p + 1u) & 0x3FFFu];
     avdc->start1_upper_raw = hi;
     avdc->start1_addr = (uint16_t)((((uint16_t)hi & 0x3Fu) << 8) | lo);
     if (avdc->double_height_width_enabled) {
@@ -789,7 +889,7 @@ static inline void _scn2674_fetch_row_table(scn2674_t *avdc) {
 
 static inline void _scn2674_begin_scanline(scn2674_t *avdc) {
     const uint16_t visible = _scn2674_visible_lines(avdc);
-    _scn2674_active_pos_t pos;
+    scn2674_scanline_t pos;
     bool split1;
     bool split2;
     bool automatic_split;
@@ -798,22 +898,25 @@ static inline void _scn2674_begin_scanline(scn2674_t *avdc) {
         avdc->display_enable_pending = 0u;
     }
     if (avdc->raster_line == visible) _scn2674_event(avdc, 0x10u);
-    if (avdc->raster_line >= visible) return;
+    if (avdc->raster_line >= visible) {
+        avdc->row_transfer = false;
+        return;
+    }
 
-    pos = _scn2674_active_position(avdc, avdc->raster_line);
-    split1 = avdc->raster_line ==
-        (uint32_t)avdc->split_register[0] * avdc->scanlines_per_field_row;
-    split2 = avdc->raster_line ==
-        (uint32_t)(avdc->split_register[1] +
-                   ((avdc->scroll_start && avdc->scroll_end) ? 1u : 0u)) *
-        avdc->scanlines_per_field_row;
+    pos = scn2674_scanline(avdc, avdc->raster_line);
+    const bool scrolling = avdc->scroll_start && avdc->scroll_end &&
+                           avdc->split_register[0] <= avdc->split_register[1];
+    split1 = pos.row_start && pos.row == avdc->split_register[0];
+    split2 = pos.row_start && pos.row == avdc->split_register[1] + scrolling;
+    avdc->row_transfer = pos.row_start && avdc->display_enabled &&
+                         avdc->buffer_mode == SCN2674_ROW_BUFFER;
 
     if (pos.scan == 0u) _scn2674_event(avdc, 0x08u);
     if (split1) _scn2674_event(avdc, 0x04u);
     if (split2) _scn2674_event(avdc, 0x01u);
 
     if (!pos.row_start) {
-        if (!avdc->gfx_enabled) avdc->memory_addr = avdc->row_start_addr;
+        avdc->memory_addr = avdc->gfx_enabled ? avdc->next_row_addr : avdc->row_start_addr;
         return;
     }
 
@@ -822,7 +925,7 @@ static inline void _scn2674_begin_scanline(scn2674_t *avdc) {
         avdc->row_table_pending = false;
     }
     if (avdc->gfx_pending) {
-        avdc->gfx_enabled = avdc->gfx_pending_value;
+        avdc->gfx_enabled = avdc->gfx_pending_value && avdc->buffer_mode <= SCN2674_TRANSPARENT;
         avdc->gfx_pending = false;
     }
 
@@ -837,38 +940,127 @@ static inline void _scn2674_begin_scanline(scn2674_t *avdc) {
         _scn2674_fetch_row_table(avdc);
         avdc->row_start_addr = avdc->start1_addr;
         avdc->start1_reload_pending = false;
-    } else if (avdc->raster_line == 0u) {
-        avdc->row_start_addr = avdc->start1_addr;
-        avdc->start1_reload_pending = false;
     } else if (automatic_split) {
         avdc->row_start_addr = avdc->start2_addr;
-    } else if (avdc->start1_reload_pending) {
+        avdc->start1_reload_pending = false;
+    } else if (avdc->raster_line == 0u || avdc->start1_reload_pending) {
         avdc->row_start_addr = avdc->start1_addr;
         avdc->start1_reload_pending = false;
     } else {
         avdc->row_start_addr = avdc->next_row_addr;
     }
     avdc->memory_addr = avdc->row_start_addr;
+    avdc->current_double_mode = scn2674_row_mode(avdc, pos.row);
 }
 
-static inline void _scn2674_advance_cclk(scn2674_t *avdc) {
+/* Figures 7-9. The request must precede HBLANK in transparent mode.
+   Give up DADD one clock after blanking, acknowledge one clock later.
+   Releasing a grant cannot restore characters already lost on this line. */
+static inline void _scn2674_bus_request(scn2674_t *avdc, uint64_t pins, uint16_t total) {
+    const bool late = avdc->bus_phase && avdc->raster_char + 1u == total;
+    if (!(pins & SCN2674_PBREQ) || avdc->display_address_floating) {
+        avdc->bus_phase = 0;
+    } else if (avdc->bus_phase == 0) {
+        if (avdc->buffer_mode == SCN2674_SHARED || !avdc->display_enabled ||
+            _scn2674_vblank(avdc) || avdc->raster_char + 1u == avdc->chars_per_row) {
+            avdc->bus_phase = 1;
+            avdc->bus_blank = true;
+        }
+    } else if (avdc->bus_phase < 3 && !_scn2674_row_table_fetch_cycle(avdc)) {
+        avdc->bus_phase++;
+    }
+    if (avdc->raster_char + 1u == total)
+        avdc->bus_blank = late || avdc->bus_phase != 0;
+}
+
+static inline uint64_t _scn2674_buffer_pins(const scn2674_t *avdc) {
+    const bool hblank = _scn2674_hblank(avdc);
+    const bool active = avdc->display_enabled && !hblank && !_scn2674_vblank(avdc);
+    switch (avdc->buffer_mode) {
+        case SCN2674_INDEPENDENT: {
+            const uint8_t cmd = avdc->delayed_cmd;
+            const bool transfer = (cmd == 0xBBu || cmd == 0xBDu)
+                ? (avdc->delayed_phase != 0u)
+                : (cmd != 0xA9u && avdc->delayed_started && avdc->busy_ticks == 1u);
+            if (transfer && !active && !_scn2674_row_table_fetch_cycle(avdc)) {
+                const bool read = cmd == 0xA4u || cmd == 0xACu || cmd == 0xADu || cmd == 0xBDu;
+                return SCN2674_BCE | (read ? SCN2674_RDB : SCN2674_WDB);
+            }
+            return (active || _scn2674_row_table_fetch_cycle(avdc)) ? SCN2674_BCE : 0;
+        }
+        case SCN2674_TRANSPARENT:
+        case SCN2674_SHARED:
+            if (avdc->display_address_floating) return SCN2674_BEXT | SCN2674_BACK;
+            return (avdc->bus_phase >= 2 ? SCN2674_BEXT : 0) |
+                   (avdc->bus_phase == 3 ? SCN2674_BACK : 0);
+        case SCN2674_ROW_BUFFER: {
+            /* Figure 11. Request during the preceding blank (earlier
+               for table fetch), release one CCLK after the DMA line. */
+            if (!avdc->display_enabled) return 0;
+            const bool table = _scn2674_table_pending(avdc);
+            const uint16_t request = table ? _scn2674_total_chars(avdc) / 2u :
+                                             avdc->chars_per_row + 1u;
+            const bool prefetch = avdc->raster_char >= request && _scn2674_next_row(avdc);
+            if ((avdc->row_transfer && avdc->raster_char <= avdc->chars_per_row) ||
+                (prefetch && table && hblank))
+                return SCN2674_BREQ | SCN2674_MBC;
+            return prefetch ? SCN2674_BREQ : 0;
+        }
+        default: return 0;
+    }
+}
+
+static inline void _scn2674_dma_cell(scn2674_t *avdc) {
+    const unsigned col = avdc->raster_char;
+    if (avdc->row_transfer && col < avdc->chars_per_row) {
+        avdc->row_chars[col] = avdc->vram[avdc->memory_addr];
+        avdc->row_attrs[col] = avdc->attr_vram[avdc->memory_addr];
+    }
+}
+
+static inline void _scn2674_advance_cclk(scn2674_t *avdc, uint64_t pins) {
     const uint16_t htotal = _scn2674_total_chars(avdc);
     if (!avdc->raster_started) {
         avdc->raster_started = true;
         _scn2674_begin_scanline(avdc);
+        _scn2674_dma_cell(avdc);
     }
+    if (avdc->buffer_mode == SCN2674_TRANSPARENT || avdc->buffer_mode == SCN2674_SHARED)
+        _scn2674_bus_request(avdc, pins, htotal);
     _scn2674_process_delayed(avdc);
     if (!_scn2674_vblank(avdc) && avdc->raster_char < avdc->chars_per_row) {
         avdc->memory_addr = _scn2674_next_display_addr(avdc, avdc->memory_addr);
         if (avdc->raster_char + 1u == avdc->chars_per_row)
             avdc->next_row_addr = avdc->memory_addr;
+    } else if (!avdc->display_address_floating && avdc->bus_phase < 2 &&
+               !_scn2674_row_table_fetch_cycle(avdc) &&
+               (avdc->buffer_mode == SCN2674_INDEPENDENT
+                   ? (_scn2674_vblank(avdc) && !avdc->delayed_cmd)
+                   : !(avdc->row_transfer && avdc->raster_char == avdc->chars_per_row))) {
+        /* Refresh clocks never advance the next row's display address. */
+        avdc->memory_addr = _scn2674_next_display_addr(avdc, avdc->memory_addr);
+    }
+    if (_scn2674_row_table_fetch_cycle(avdc)) {
+        const unsigned i = avdc->raster_char - avdc->chars_per_row;
+        if (i == avdc->table_count) {
+            avdc->table_bytes[i] = avdc->vram[(avdc->start2_addr + i) & 0x3FFFu];
+            avdc->table_count++;
+        }
     }
     avdc->raster_char++;
     avdc->raster_tick_div = avdc->raster_char;
-    if (avdc->raster_char < htotal) return;
+    if (avdc->raster_char < htotal) {
+        _scn2674_dma_cell(avdc);
+        return;
+    }
 
     avdc->raster_char = 0u;
     avdc->raster_tick_div = 0u;
+    /* ACLL is sampled at the end of the front porch. Repeat its final
+       blank line until release, without retriggering the VBLANK event. */
+    if ((pins & SCN2674_ACLL_LOW) &&
+        avdc->raster_line + 1u == _scn2674_visible_lines(avdc) + avdc->vfront_porch)
+        return;
     avdc->raster_line++;
     if (avdc->raster_line >= _scn2674_total_lines(avdc)) {
         avdc->raster_line = 0u;
@@ -882,9 +1074,16 @@ static inline void _scn2674_advance_cclk(scn2674_t *avdc) {
         }
     }
     _scn2674_begin_scanline(avdc);
+    avdc->table_count = 0;
+    _scn2674_dma_cell(avdc);
 }
 
-static inline bool _scn2674_advance_master_tick(scn2674_t *avdc) {
+uint64_t scn2674_tick_cclk(scn2674_t *avdc, uint64_t pins) {
+    _scn2674_advance_cclk(avdc, pins);
+    return scn2674_sample_pins(avdc, pins);
+}
+
+static inline bool _scn2674_advance_master_tick(scn2674_t *avdc, uint64_t pins) {
     uint64_t accum;
     uint32_t dot_edges;
     uint32_t cclk_edges;
@@ -903,18 +1102,23 @@ static inline bool _scn2674_advance_master_tick(scn2674_t *avdc) {
     avdc->cclk_dot_phase = (uint8_t)(phase % avdc->dots_per_character);
     const bool advanced = cclk_edges != 0u;
     while (cclk_edges-- > 0u)
-        _scn2674_advance_cclk(avdc);
+        _scn2674_advance_cclk(avdc, pins);
     return advanced;
 }
 
 uint16_t scn2674_display_address(const scn2674_t *avdc, uint32_t offset) {
+    CHIPS_ASSERT(avdc);
+    return scn2674_display_address_from(avdc, avdc->start1_addr, offset);
+}
+
+uint16_t scn2674_display_address_from(const scn2674_t *avdc, uint16_t base, uint32_t offset) {
     uint32_t start;
     uint32_t last;
     uint32_t first;
     uint32_t until_wrap;
     uint32_t range;
     CHIPS_ASSERT(avdc);
-    start = avdc->start1_addr & 0x3FFFu;
+    start = base & 0x3FFFu;
     first = avdc->display_buffer_first_addr & 0x3FFFu;
     last = avdc->display_buffer_last_addr & 0x3FFFu;
     if (first > last) return (uint16_t)((start + offset) & 0x3FFFu);
@@ -945,17 +1149,20 @@ void scn2674_set_interlace_video(scn2674_t *avdc, bool enabled) {
 uint64_t scn2674_sample_pins(scn2674_t *avdc, uint64_t pins) {
     uint64_t outputs = SCN2674_IRQ | SCN2674_VBLANK | SCN2674_HSYNC |
                        SCN2674_BLANK | SCN2674_VSYNC | SCN2674_CURSOR |
-                       SCN2674_LINE_ZERO | SCN2674_ODD | SCN2674_LAST_LINE;
+                       SCN2674_LINE_ZERO | SCN2674_ODD | SCN2674_LAST_LINE | SCN2674_CTRL_OUTPUTS;
     const bool hblank = _scn2674_hblank(avdc);
     const bool vblank = _scn2674_vblank(avdc);
     const bool hsync = _scn2674_hsync(avdc);
     const bool vsync = _scn2674_vsync(avdc);
-    const _scn2674_active_pos_t pos =
-        _scn2674_active_position(avdc, avdc->raster_line);
+    const scn2674_scanline_t pos =
+        scn2674_scanline(avdc, avdc->raster_line);
+    avdc->current_row = pos.row;
+    avdc->current_scan = pos.scan;
     const bool line_zero = avdc->raster_char == 0u && !vblank &&
                            pos.scan == 0u;
     bool cursor = false;
     pins &= ~outputs;
+    pins |= _scn2674_buffer_pins(avdc);
     avdc->status = (uint8_t)((avdc->delayed_cmd == 0u ? 0x20u : 0u) |
                              (avdc->status_latch & 0x1Fu));
     avdc->irq_live = (uint8_t)((avdc->delayed_cmd == 0u ? 0x02u : 0u) |
@@ -964,7 +1171,7 @@ uint64_t scn2674_sample_pins(scn2674_t *avdc, uint64_t pins) {
     if (avdc->irq_status & 0x1Fu) pins |= SCN2674_IRQ;
     if (vblank) pins |= SCN2674_VBLANK;
     if (hsync) pins |= SCN2674_HSYNC;
-    if (!avdc->display_enabled || hblank || vblank) pins |= SCN2674_BLANK;
+    if (!avdc->display_enabled || avdc->bus_blank || hblank || vblank) pins |= SCN2674_BLANK;
     if (avdc->composite_sync_enabled ? _scn2674_csync(avdc) : vsync)
         pins |= SCN2674_VSYNC;
     if (line_zero) pins |= SCN2674_LINE_ZERO;
@@ -974,22 +1181,15 @@ uint64_t scn2674_sample_pins(scn2674_t *avdc, uint64_t pins) {
        accesses throughout the last scan line of every character row. */
     if (_scn2674_last_line_mux(avdc)) pins |= SCN2674_LAST_LINE;
 
-    {
-        uint8_t scan = pos.scan;
-        if ((pos.top_partial && avdc->reset_scanline_counter_on_scrolldown) ||
-            (pos.bottom_partial && avdc->reset_scanline_counter_on_scrollup))
-            scan = 0u;
-        avdc->current_line_address =
-            (avdc->interlace_enabled && avdc->interlace_sync_and_video)
-                ? (uint8_t)(scan * 2u + (avdc->odd_field ? 1u : 0u))
-                : scan;
-    }
+    avdc->current_line_address = scn2674_line_address(avdc, pos,
+        avdc->current_double_mode, avdc->odd_field);
+    if (avdc->current_double_mode && !vblank) pins |= SCN2674_DOUBLE_WIDTH;
 
     if (avdc->display_enabled && avdc->cursor_enabled && avdc->cursor_blink_on &&
-        !hblank && !vblank) {
+        !(pins & SCN2674_BLANK)) {
         cursor = avdc->memory_addr == avdc->cursor_addr &&
-                 avdc->current_line_address >= avdc->cursor_first_line &&
-                 avdc->current_line_address <= avdc->cursor_last_line;
+                 avdc->current_scan >= avdc->cursor_first_line &&
+                 avdc->current_scan <= avdc->cursor_last_line;
     }
     if (cursor) pins |= SCN2674_CURSOR;
     return pins;
@@ -1017,7 +1217,7 @@ uint64_t scn2674_tick(scn2674_t *avdc, uint64_t pins) {
             _scn2674_write_idx(avdc, idx, SCN2674_GET_DATA(pins));
         }
     }
-    _scn2674_advance_master_tick(avdc);
+    _scn2674_advance_master_tick(avdc, pins);
     return scn2674_sample_pins(avdc, pins);
 }
 
@@ -1025,7 +1225,7 @@ uint64_t scn2674_tick_idle(scn2674_t *avdc, uint64_t pins,
                            uint64_t previous_pins) {
     static const uint64_t outputs = SCN2674_IRQ | SCN2674_VBLANK |
         SCN2674_HSYNC | SCN2674_BLANK | SCN2674_VSYNC | SCN2674_CURSOR |
-        SCN2674_LINE_ZERO | SCN2674_ODD | SCN2674_LAST_LINE;
+        SCN2674_LINE_ZERO | SCN2674_ODD | SCN2674_LAST_LINE | SCN2674_CTRL_OUTPUTS;
     if ((pins & SCN2674_RESET) == 0u || (pins & SCN2674_CS) == 0u ||
         (pins & (SCN2674_CHAR_LOAD | SCN2674_ATTR_LOAD |
                  SCN2674_CHAR_OE | SCN2674_ATTR_OE)) != 0u)
@@ -1036,7 +1236,7 @@ uint64_t scn2674_tick_idle(scn2674_t *avdc, uint64_t pins,
        a 4 MHz motherboard tick, so reuse its already-sampled output pins. */
     const bool irq_changed = ((avdc->irq_status & 0x1Fu) != 0u) !=
                              ((previous_pins & SCN2674_IRQ) != 0u);
-    if (_scn2674_advance_master_tick(avdc) || irq_changed)
+    if (_scn2674_advance_master_tick(avdc, pins) || irq_changed)
         return scn2674_sample_pins(avdc, pins);
     return (pins & ~outputs) | (previous_pins & outputs);
 }

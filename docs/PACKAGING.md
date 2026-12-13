@@ -116,9 +116,10 @@ Pushing a strict semantic release tag such as `v1.2.3` starts
 suite independently on each native runner. The exact tag is the canonical
 version source for CMake, binaries, installers, archives, and package metadata.
 CMake strips the leading `v` and rejects an explicit `IDP_VERSION` that
-conflicts with the checked-out tag. Untagged source trees retain the development
-fallback; source archives without Git metadata can pass
-`-DIDP_VERSION=X.Y.Z` explicitly.
+conflicts with the checked-out tag. Untagged source trees default to
+`version-semver` in `scripts/cmake/vcpkg.json`. Source archives without Git
+metadata can pass `-DIDP_VERSION=X.Y.Z` explicitly. If an older build directory
+retains a stale version, run `cmake -S . -B build -U IDP_VERSION` once.
 
 After verifying relocation and embedded MCP commands, the workflow publishes
 these GitHub release assets:
