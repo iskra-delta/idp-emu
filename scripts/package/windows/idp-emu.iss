@@ -23,7 +23,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
-SetupIconFile=..\..\assets\icons\partner.ico
+SetupIconFile=..\..\..\assets\icons\partner.ico
 UninstallDisplayIcon={app}\partner.exe
 ChangesEnvironment=no
 

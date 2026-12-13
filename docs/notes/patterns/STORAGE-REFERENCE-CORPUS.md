@@ -51,7 +51,7 @@ hardware authority:
 
 ## Partner-specific evidence
 
-- `roms/partner_crt.rom` and `roms/partner_gdp.rom` both send the documented
+- `assets/roms/partner_crt.rom` and `assets/roms/partner_gdp.rom` both send the documented
   S1410 `0Ch` DCB, eight drive-characteristic bytes, a six-byte recalibrate,
   and a 31-block read from LBA zero.
 - Partner P's floppy path terminates one 256-byte read through DMA TC, with EOT

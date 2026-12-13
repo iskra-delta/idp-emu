@@ -110,6 +110,25 @@ int main()
     if (read_text(destination) != "user data on seed two")
         return fail("refreshed user media was not retained");
 
+    // ROMs and disks moved from roms/ and disks/ to assets/; saved
+    // configurations that still name the old locations must keep working.
+    if (runtime_paths::upgrade_legacy_media_path("roms/partner_gdp.rom") !=
+        "assets/roms/partner_gdp.rom")
+        return fail("legacy ROM path was not upgraded");
+    if (runtime_paths::upgrade_legacy_media_path(
+            "assets/disks/hdd-partner-g-system.img") !=
+        "assets/disks/hdd-partner-g-system.img")
+        return fail("current media path was changed");
+    if (runtime_paths::upgrade_legacy_media_path("partner_cmos.bin") !=
+        "partner_cmos.bin")
+        return fail("non-media path was changed");
+    const fs::path legacy_disk(
+        runtime_paths::find_resource("disks/hdd-partner-g-system.img"));
+    if (!fs::exists(legacy_disk, error) ||
+        legacy_disk.parent_path().filename() != "disks" ||
+        legacy_disk.parent_path().parent_path().filename() != "assets")
+        return fail("legacy disk path did not resolve under assets/disks");
+
     fs::remove_all(scratch, error);
 
     std::puts("PASS runtime_paths");

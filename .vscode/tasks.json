@@ -52,56 +52,6 @@
         "panel": "shared",
         "clear": false
       }
-    },
-    {
-      "label": "Build PartOS ROM",
-      "type": "shell",
-      "command": "make",
-      "args": [
-        "-C",
-        "${workspaceFolder}/../partos",
-        "rom"
-      ],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "problemMatcher": [
-        "$gcc"
-      ],
-      "presentation": {
-        "reveal": "always",
-        "panel": "shared",
-        "clear": false
-      }
-    },
-    {
-      "label": "Build PartOS Disks",
-      "type": "shell",
-      "command": "make",
-      "args": [
-        "-C",
-        "${workspaceFolder}/../partos",
-        "disks"
-      ],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "problemMatcher": [],
-      "presentation": {
-        "reveal": "always",
-        "panel": "shared",
-        "clear": false
-      }
-    },
-    {
-      "label": "Build Emulator + PartOS",
-      "dependsOn": [
-        "CMake Build RelWithDebInfo",
-        "Build PartOS ROM",
-        "Build PartOS Disks"
-      ],
-      "dependsOrder": "sequence",
-      "problemMatcher": []
     }
   ]
 }

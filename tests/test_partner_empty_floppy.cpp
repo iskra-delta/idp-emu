@@ -65,7 +65,7 @@ template <typename Machine, typename SendKey>
 bool rom_reports_not_ready(Machine &emu, const char *rom_name,
                            SendKey send_key)
 {
-    emu.load_rom(std::string(IDP_SOURCE_ROOT) + "/roms/" + rom_name);
+    emu.load_rom(std::string(IDP_SOURCE_ROOT) + "/assets/roms/" + rom_name);
     if (!check(emu.is_rom_enabled(),
                std::string("could not load ") + rom_name))
         return false;
@@ -129,9 +129,9 @@ bool cpm_waits_for_diskette()
     bool ok = true;
     {
         partner_gdp emu(nvram.string());
-        emu.load_rom(std::string(IDP_SOURCE_ROOT) + "/roms/partner_gdp.rom");
+        emu.load_rom(std::string(IDP_SOURCE_ROOT) + "/assets/roms/partner_gdp.rom");
         emu.load_hdd(std::string(IDP_SOURCE_ROOT) +
-                     "/disks/hdd-partner-g-system.img");
+                     "/assets/disks/hdd-partner-g-system.img");
         emu.reset();
 
         bool prompt_seen = false;
@@ -169,7 +169,7 @@ bool cpm_waits_for_diskette()
                     "dir b: is not waiting for a diskette");
 
         emu.load_disk(0, std::string(IDP_SOURCE_ROOT) +
-                      "/disks/fdd-partner-g.img");
+                      "/assets/disks/fdd-partner-g.img");
         const uint64_t mounted_at = emu.get_tick_count();
         bool listed = false;
         while (!listed && emu.get_tick_count() < mounted_at + CPM_DIR_LIMIT) {

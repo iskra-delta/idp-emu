@@ -8,7 +8,7 @@ The _Iskra Delta Partner_ was a modular Z80A-based system, developed in Slovenia
 
 In graphical configurations (`G` models), it combined the **Signetics SCN2674 AVDC** for text mode with the **Thomson EF9367 GDP** for high-resolution raster graphics (1024×512). Both display processors had dedicated video RAM and worked together to present a unified screen.
 
-![Iskra Delta Partner](docs/img/partner.jpg)
+![Iskra Delta Partner](docs/img/photos/partner.jpg)
 
 For deep technical details, check out:
 
@@ -127,7 +127,7 @@ option, alias, accepted value, default, escape sequence, and additional example.
 Run Partner P (CRT) with floppy:
 
 ```bash
-./bin/bin/idp-emu --model crt --rom roms/partner_crt.rom --disk disks/fdd-partner-p.img
+./bin/bin/idp-emu --model crt --rom assets/roms/partner_crt.rom --disk assets/disks/fdd-partner-p.img
 ```
 
 Run Partner P (CRT) with the bootable system HDD:
@@ -139,19 +139,19 @@ Run Partner P (CRT) with the bootable system HDD:
 Run Partner G (GDP) with HDD:
 
 ```bash
-./bin/bin/idp-emu --model gdp --rom roms/partner_gdp.rom --hdd disks/hdd-partner-g.img
+./bin/bin/idp-emu --model gdp --rom assets/roms/partner_gdp.rom --hdd assets/disks/hdd-partner-g.img
 ```
 
 Run Partner G (GDP) with empty HDD:
 
 ```bash
-./bin/bin/idp-emu --model gdp --rom roms/partner_gdp.rom --hdd disks/hdd-partner-g-empty.img
+./bin/bin/idp-emu --model gdp --rom assets/roms/partner_gdp.rom --hdd assets/disks/hdd-partner-g-empty.img
 ```
 
 Run Partner G (GDP) with the basic user-area-0 CP/M system disk:
 
 ```bash
-./bin/bin/idp-emu --model gdp --rom roms/partner_gdp.rom --hdd disks/hdd-partner-g-system.img
+./bin/bin/idp-emu --model gdp --rom assets/roms/partner_gdp.rom --hdd assets/disks/hdd-partner-g-system.img
 ```
 
 ### Invisible MCP mode
@@ -167,7 +167,7 @@ to the CRT model and its bundled ROM:
 Start a GDP machine with a hard disk:
 
 ```bash
-./bin/bin/idp-mcp --model gdp --hdd disks/hdd-partner-g-system.img
+./bin/bin/idp-mcp --model gdp --hdd assets/disks/hdd-partner-g-system.img
 ```
 
 The server mirrors the applicable `zx-spectrum-mcp` workflow: loading, bounded
@@ -189,7 +189,7 @@ args = ["--model", "gdp", "--hdd", "/absolute/path/to/hdd.img"]
 See the [command-line reference](docs/COMMAND-LINE.md#invisible-mcp-server)
 for startup options and the complete tool list.
 
-In VS Code, `F5` defaults to the `Original Partner GDP CP/M` launch configuration from `.vscode/launch.json`. It boots the original Partner GDP ROM from `roms/partner_gdp.rom` with the basic CP/M hard-disk image from `disks/hdd-partner-g-system.img` and keeps its CMOS settings in `partner_cmos.bin`, separate from PartOS. The disk contains the standard CP/M Plus file and system maintenance commands (`DIR`, `PIP`, `RENAME`, `ERASE`, `TYPE`, `SHOW`, `SET`, `SETDEF`, `DATE`, `DEVICE`, and their supporting utilities) plus `PAKET.COM` in user area 0. It contains no `PROFILE.SUB`, languages, office applications, demos, or user data. The PartOS launch remains available as `PartOS Boot (Unsafe Build Only)` when needed.
+In VS Code, `F5` defaults to the `Original Partner GDP CP/M` launch configuration from `.vscode/launch.json`. It boots the original Partner GDP ROM from `assets/roms/partner_gdp.rom` with the basic CP/M hard-disk image from `assets/disks/hdd-partner-g-system.img` and keeps its CMOS settings in `partner_cmos.bin`. The disk contains the standard CP/M Plus file and system maintenance commands (`DIR`, `PIP`, `RENAME`, `ERASE`, `TYPE`, `SHOW`, `SET`, `SETDEF`, `DATE`, `DEVICE`, and their supporting utilities) plus `PAKET.COM` in user area 0. It contains no `PROFILE.SUB`, languages, office applications, demos, or user data.
 
 ### Type commands after startup
 
@@ -270,8 +270,14 @@ The original GDP ROM/CP/M software matrix mounts each known sibling-project
 floppy as drive `B:`, launches every program, and saves a framebuffer plus a
 machine-readable and Markdown report:
 
+The matrix uses the `idp-gdp-probe` developer program, so configure the
+`build/` directory with probes enabled once, and keep the sibling software
+projects (`aids`, `idp-games`, `idp-pong`, `idp-quill`, `lunatik`,
+`sah-partner`, `ura`) next to this repository:
+
 ```bash
-python3 tools/run_partner_software_matrix.py \
+cmake -S . -B build -DIDP_BUILD_PROBES=ON
+python3 scripts/test/run_partner_software_matrix.py \
   --output /tmp/idp-partner-software-matrix
 ```
 
@@ -280,7 +286,7 @@ companion COM binaries can still be checked from temporary populated copies
 (the source images are left untouched):
 
 ```bash
-python3 tools/run_partner_software_matrix.py \
+python3 scripts/test/run_partner_software_matrix.py \
   --output /tmp/idp-partner-software-matrix-xcc \
   --test-xcc-binaries
 ```
@@ -294,9 +300,9 @@ bin/
   partner_cmos.bin  initial Partner CMOS image
   bin/       idp-emu, idp-mcp, partnerp, and partnerg (Unix platforms)
   shared/    bundled dynamic libraries, when static linking is unavailable
-  roms/      CRT and GDP firmware
-  disks/     only the Partner P and Partner G system HDD images
-  assets/    application icon, UI fonts, and other runtime data
+  assets/    application icons, UI fonts, and other runtime data
+    roms/    CRT and GDP firmware
+    disks/   only the Partner P and Partner G system HDD images
   docs/      command-line help and release manifest
 ```
 

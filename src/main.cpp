@@ -32,12 +32,12 @@ namespace {
 
 constexpr const char *DEFAULT_PARTOS_NVRAM = "partos/partos_shadow_nvram.bin";
 constexpr const char *DEFAULT_PARTNER_NVRAM = "partner_cmos.bin";
-constexpr const char *DEFAULT_LEGACY_CRT_ROM = "roms/partner_crt.rom";
-constexpr const char *DEFAULT_PARTNER_SYSTEM_FD0 = "disks/fdd-partner-p.img";
-constexpr const char *DEFAULT_PARTNER_P_SYSTEM_HDD = "disks/hdd-partner-p-system.img";
-constexpr const char *DEFAULT_PARTNER_G_SYSTEM_HDD = "disks/hdd-partner-g-system.img";
-constexpr const char *DEFAULT_PARTOS_FD0 = "disks/fdd-dos.img";
-constexpr const char *DEFAULT_PARTOS_HDD = "disks/hdd-dos.img";
+constexpr const char *DEFAULT_LEGACY_CRT_ROM = "assets/roms/partner_crt.rom";
+constexpr const char *DEFAULT_PARTNER_SYSTEM_FD0 = "assets/disks/fdd-partner-p.img";
+constexpr const char *DEFAULT_PARTNER_P_SYSTEM_HDD = "assets/disks/hdd-partner-p-system.img";
+constexpr const char *DEFAULT_PARTNER_G_SYSTEM_HDD = "assets/disks/hdd-partner-g-system.img";
+constexpr const char *DEFAULT_PARTOS_FD0 = "assets/disks/fdd-dos.img";
+constexpr const char *DEFAULT_PARTOS_HDD = "assets/disks/hdd-dos.img";
 
 bool is_boot_prompt_wait(uint16_t pc)
 {
@@ -103,18 +103,23 @@ bool parse_tcp_port(const char *text, int &value)
 
 machine_configuration resolve_machine_configuration(machine_configuration cfg)
 {
+    // Saved configurations may still name media in the former roms/ and
+    // disks/ directories; compare them with the defaults in their new place.
     cfg.rom = runtime_paths::find_resource(cfg.rom);
     for (auto &floppy : cfg.floppies) {
         if (floppy.image.empty())
             continue;
+        floppy.image = runtime_paths::upgrade_legacy_media_path(floppy.image);
         if (floppy.image == DEFAULT_PARTNER_SYSTEM_FD0 ||
-            floppy.image == "disks/fdd-partner-g.img" ||
+            floppy.image == "assets/disks/fdd-partner-g.img" ||
             floppy.image == DEFAULT_PARTOS_FD0)
             floppy.image = runtime_paths::mutable_resource_copy(floppy.image);
         else
             floppy.image = runtime_paths::find_resource(floppy.image);
     }
     if (!cfg.hard_disk.image.empty()) {
+        cfg.hard_disk.image =
+            runtime_paths::upgrade_legacy_media_path(cfg.hard_disk.image);
         if (cfg.hard_disk.image == DEFAULT_PARTNER_P_SYSTEM_HDD ||
             cfg.hard_disk.image == DEFAULT_PARTNER_G_SYSTEM_HDD ||
             cfg.hard_disk.image == DEFAULT_PARTOS_HDD)
@@ -593,7 +598,7 @@ int main(int argc, char **argv)
                 active_configuration.model = model == "gdp" ? machine_model::gdp : machine_model::crt;
                 if (!rom_explicit)
                     active_configuration.rom = model == "gdp"
-                        ? "roms/partner_gdp.rom" : DEFAULT_LEGACY_CRT_ROM;
+                        ? "assets/roms/partner_gdp.rom" : DEFAULT_LEGACY_CRT_ROM;
             }
         }
         if (rom_explicit)

@@ -35,7 +35,7 @@ def main() -> int:
         "output",
         nargs="?",
         type=Path,
-        default=Path(__file__).resolve().parents[1] / "partner_cmos.bin",
+        default=Path(__file__).resolve().parents[2] / "partner_cmos.bin",
         help="output CMOS file (default: repository partner_cmos.bin)",
     )
     args = parser.parse_args()

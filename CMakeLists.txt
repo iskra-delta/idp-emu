@@ -123,7 +123,7 @@ set(CMAKE_INSTALL_RPATH_USE_LINK_PATH FALSE)
 
 if(UNIX AND NOT APPLE)
     find_program(IDP_PATCHELF_EXECUTABLE patchelf REQUIRED)
-    configure_file(packaging/fix-linux-rpaths.cmake.in
+    configure_file(scripts/package/fix-linux-rpaths.cmake.in
                    "${CMAKE_BINARY_DIR}/fix-linux-rpaths.cmake" @ONLY)
 endif()
 
@@ -335,5 +335,5 @@ add_subdirectory(src)
 enable_testing()
 add_subdirectory(tests)
 
-configure_file(packaging/release-manifest.txt.in
+configure_file(scripts/package/release-manifest.txt.in
                "${CMAKE_BINARY_DIR}/release-manifest.txt" @ONLY)

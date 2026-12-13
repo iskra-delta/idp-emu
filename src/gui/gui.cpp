@@ -599,7 +599,7 @@ void gui::open_disk_mount_dialog(partner &emu, int drive)
     disk_mount_drive_ = drive;
     std::filesystem::path initial_path = emu.get_disk_path(drive);
     if (initial_path.empty())
-        initial_path = (drive == 0) ? "disks/fdd-partner-p.img" : "disks/fdd-partner-g.img";
+        initial_path = (drive == 0) ? "assets/disks/fdd-partner-p.img" : "assets/disks/fdd-partner-g.img";
 
     file_dialog::request request;
     request.operation = file_dialog::mode::open_file;
@@ -1118,7 +1118,7 @@ void gui::render_machine_configuration_dialog(partner &emu)
     if (ImGui::BeginCombo("Machine model", model_label)) {
         if (ImGui::Selectable("Partner P (CRT)", cfg.model == machine_model::crt)) {
             cfg.model = machine_model::crt;
-            cfg.rom = runtime_paths::find_resource("roms/partner_crt.rom");
+            cfg.rom = runtime_paths::find_resource("assets/roms/partner_crt.rom");
             cfg.cmos_file = "partner_cmos.bin";
             cfg.terminal = terminal_profile::vt52;
             cfg.partner_cpm_cmos.configured = true;
@@ -1127,7 +1127,7 @@ void gui::render_machine_configuration_dialog(partner &emu)
         }
         if (ImGui::Selectable("Partner G (GDP)", cfg.model == machine_model::gdp)) {
             cfg.model = machine_model::gdp;
-            cfg.rom = runtime_paths::find_resource("roms/partner_gdp.rom");
+            cfg.rom = runtime_paths::find_resource("assets/roms/partner_gdp.rom");
             cfg.cmos_file = "partner_cmos.bin";
             cfg.partner_cpm_cmos.configured = true;
             cfg.partner_cpm_cmos.terminal = partner_terminal_type::ansi;

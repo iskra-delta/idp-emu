@@ -11,8 +11,8 @@ bin/
   bin/       idp-emu[.exe], idp-mcp[.exe], partnerp, partnerg (Unix)
   shared/    bundled non-system dynamic libraries, if any
   assets/    fonts, Partner/MCP component icons, and UI data
-  roms/      original CRT and GDP 2 KiB ROMs
-  disks/     P and G system hard-disk images only
+    roms/    original CRT and GDP 2 KiB ROMs
+    disks/   P and G system hard-disk images only
   docs/      usage and release metadata
 ```
 
@@ -47,7 +47,7 @@ preventing an installed executable from mixing files from a source checkout.
 
 The packaged CMOS seed selects the GDP BIOS ANSI terminal mode and carries a
 valid NVRAM checksum. Recreate it after changing its defaults with
-`python3 tools/make_partner_cmos.py`; package verification checks the exact
+`python3 scripts/media/make_partner_cmos.py`; package verification checks the exact
 eight-byte result. The GDP emulator does not override the terminal mode:
 Partner CP/M reads and implements the selection stored in CMOS.
 
@@ -63,7 +63,7 @@ retrieves live catalog and download data. `PAKET.COM` is the guest client used
 to drive that protocol test; it is not the integration or server itself.
 
 When replacing `PAKET.COM` on either hard disk, use
-`tools/update_partner_hdd_file.py` instead of removing and re-adding it with
+`scripts/media/update_partner_hdd_file.py` instead of removing and re-adding it with
 an older `cpmdisk`. Partner hard disks use `EXM=1`, so one directory entry can
 describe two 16 KiB logical extents. The updater preserves that packed layout
 and its allocation; a corrected `cpmdisk` is required when a larger payload

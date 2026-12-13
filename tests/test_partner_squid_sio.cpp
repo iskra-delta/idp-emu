@@ -704,7 +704,7 @@ int main()
     std::error_code error;
     if (run_p) {
         if (p_override == nullptr) {
-            fs::copy_file(root / "disks/hdd-partner-p-system.img", p_work,
+            fs::copy_file(root / "assets/disks/hdd-partner-p-system.img", p_work,
                           fs::copy_options::overwrite_existing, error);
             if (error)
                 return 1;
@@ -716,7 +716,7 @@ int main()
     }
     if (run_g) {
         if (g_override == nullptr) {
-            fs::copy_file(root / "disks/hdd-partner-g-system.img", g_work,
+            fs::copy_file(root / "assets/disks/hdd-partner-g-system.img", g_work,
                           fs::copy_options::overwrite_existing, error);
             if (error)
                 return 1;
@@ -733,7 +733,7 @@ int main()
         partner_crt machine(terminal_profile::vt52, p_nvram.string());
         machine.set_rtc_nmi_enabled(true);
         p_ok = run_squid_sio_flow(
-            machine, (root / "roms/partner_crt.rom").string(),
+            machine, (root / "assets/roms/partner_crt.rom").string(),
             p_disk, "fixture-p");
     }
     if (run_p)
@@ -742,7 +742,7 @@ int main()
         partner_gdp machine(g_nvram.string());
         machine.set_rtc_nmi_enabled(true);
         g_ok = run_squid_sio_flow(
-            machine, (root / "roms/partner_gdp.rom").string(),
+            machine, (root / "assets/roms/partner_gdp.rom").string(),
             g_disk, "invaders");
     }
     if (run_g)

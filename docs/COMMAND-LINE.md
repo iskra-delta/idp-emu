@@ -17,7 +17,7 @@ malformed command escapes stop startup with an error.
 | Option | Accepted value | Default | Description |
 | --- | --- | --- | --- |
 | `--help` | none | — | Print every supported option and exit. |
-| `--rom FILE` | ROM image path | `roms/partner_crt.rom` | Select the system ROM. |
+| `--rom FILE` | ROM image path | `assets/roms/partner_crt.rom` | Select the system ROM. |
 | `--fd0 FILE` | disk-image path | Selected for the ROM and model | Attach a floppy image to drive 0. |
 | `--disk FILE` | disk-image path | — | Alias for `--fd0`. |
 | `--fd1 FILE` | disk-image path | no disk | Attach a floppy image to drive 1. |
@@ -89,7 +89,7 @@ The generated file is intentionally readable and editable:
 {
   "version": 1,
   "model": "gdp",
-  "rom": "roms/partner_gdp.rom",
+  "rom": "assets/roms/partner_gdp.rom",
   "boot": "default",
   "storage": {
     "floppies": [
@@ -243,8 +243,8 @@ For example, boot a GDP Partner and run `dir` at the CP/M prompt:
 ```bash
 idp-emu \
   --model gdp \
-  --rom roms/partner_gdp.rom \
-  --hdd disks/hdd-partner-g-system.img \
+  --rom assets/roms/partner_gdp.rom \
+  --hdd assets/disks/hdd-partner-g-system.img \
   --commands 'dir\n' \
   --type-delay 3000
 ```
@@ -279,8 +279,8 @@ Partner P/CRT with a floppy in drive 0:
 ```bash
 idp-emu \
   --model crt \
-  --rom roms/partner_crt.rom \
-  --fd0 disks/fdd-partner-p.img
+  --rom assets/roms/partner_crt.rom \
+  --fd0 assets/disks/fdd-partner-p.img
 ```
 
 Partner P/CRT with the bootable system hard disk:
@@ -298,8 +298,8 @@ Partner G/GDP with a hard disk; its CP/M terminal emulation comes from CMOS:
 ```bash
 idp-emu \
   --model gdp \
-  --rom roms/partner_gdp.rom \
-  --hdd disks/hdd-partner-g.img
+  --rom assets/roms/partner_gdp.rom \
+  --hdd assets/disks/hdd-partner-g.img
 ```
 
 Attach two floppy images and start the debug server:
@@ -325,7 +325,7 @@ and all emulator diagnostics use stderr.
 | Option | Accepted value | Default | Description |
 | --- | --- | --- | --- |
 | `--model` | `crt`, `gdp` | `crt` | Select the Partner board model. |
-| `--rom FILE` | ROM image path | `roms/partner_MODEL.rom` | Load a ROM before serving. |
+| `--rom FILE` | ROM image path | `assets/roms/partner_MODEL.rom` | Load a ROM before serving. |
 | `--no-rom` | none | disabled | Start with no ROM instead of loading the model ROM. |
 | `--fd0` … `--fd3` | disk-image path | no disk | Attach a floppy to the selected drive. |
 | `--hdd FILE` | hard-disk image path | no disk | Attach a Xebec/SASI image. |
