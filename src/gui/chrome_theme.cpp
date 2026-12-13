@@ -71,9 +71,9 @@ void apply_imgui_colors(ImVec4 bg0, ImVec4 bg1, ImVec4 bg2, ImVec4 bg3,
 
     c[ImGuiCol_Tab] = bg2;
     c[ImGuiCol_TabHovered] = accent;
-    c[ImGuiCol_TabActive] = bg3;
-    c[ImGuiCol_TabUnfocused] = bg1;
-    c[ImGuiCol_TabUnfocusedActive] = bg2;
+    c[ImGuiCol_TabSelected] = bg3;
+    c[ImGuiCol_TabDimmed] = bg1;
+    c[ImGuiCol_TabDimmedSelected] = bg2;
 
     c[ImGuiCol_DockingPreview] = accent;
     c[ImGuiCol_DockingEmptyBg] = bg0;
