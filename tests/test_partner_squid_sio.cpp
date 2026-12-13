@@ -26,6 +26,10 @@
 namespace {
 
 constexpr std::uint64_t boot_limit = 400000000ULL;
+// The Partner G keyboard cable is a 300-baud line, so one key takes
+// 10 bits / 300 baud = 33.3 ms (133,333 ticks at 4 MHz) to reach the SIO.
+// Give the post-transfer key four character times to be accepted.
+constexpr std::uint64_t key_accept_limit = 4ULL * 4000000ULL * 10ULL / 300ULL;
 // Match the current INVADERS.COM payload.  A short fixture cannot expose
 // transport failures that occur only after many Squid response pages.
 constexpr std::size_t fixture_size = 25396U;
@@ -496,7 +500,7 @@ bool run_squid_sio_flow(Machine &machine, const std::string &rom,
         if (post_transfer_key_sent && machine.pending_key_count() == 0U)
             post_transfer_key_consumed = true;
         if (post_transfer_key_sent && !post_transfer_key_consumed &&
-            machine.get_tick_count() - post_transfer_key_tick >= 100000U)
+            machine.get_tick_count() - post_transfer_key_tick >= key_accept_limit)
             break;
         if ((machine.get_tick_count() % 1000000U) != 0U)
             continue;
