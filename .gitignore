@@ -18,6 +18,3 @@ idp-emu.recent
 screenshots/
 recordings/
 tests/dump/
-
-# Assets (roms, etc.)
-partner_cmos.bin
