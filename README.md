@@ -96,7 +96,7 @@ Dear ImGui to a release. A package directory without `.git` (an unpacked
 archive, for example) is used as it is and never updated.
 
 On macOS and Windows, the release workflow gets the libraries through vcpkg
-using the [`vcpkg.json`](vcpkg.json) manifest. See
+using the [`scripts/cmake/vcpkg.json`](scripts/cmake/vcpkg.json) manifest. See
 [Packaging and releases](docs/PACKAGING.md).
 
 ## Compile

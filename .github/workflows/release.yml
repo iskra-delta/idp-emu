@@ -44,6 +44,7 @@ jobs:
         uses: lukka/run-vcpkg@v11
         with:
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
+          vcpkgJsonGlob: scripts/cmake/vcpkg.json
           runVcpkgInstall: false
       - name: Configure
         run: >-
@@ -106,6 +107,7 @@ jobs:
         uses: lukka/run-vcpkg@v11
         with:
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
+          vcpkgJsonGlob: scripts/cmake/vcpkg.json
           runVcpkgInstall: false
       - name: Configure
         run: >-
@@ -166,6 +168,7 @@ jobs:
         uses: lukka/run-vcpkg@v11
         with:
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
+          vcpkgJsonGlob: scripts/cmake/vcpkg.json
           runVcpkgInstall: false
       - name: Configure
         shell: pwsh

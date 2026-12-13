@@ -6,7 +6,7 @@ lab/
 __pycache__/
 *.py[cod]
 
-# Source packages fetched by CMake (cmake/IdpPackages.cmake); never commit.
+# Source packages fetched by CMake (scripts/cmake/IdpPackages.cmake); never commit.
 /third_party/
 
 # AI
