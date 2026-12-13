@@ -82,8 +82,8 @@ and byte-for-byte CMOS seed before producing an installer. Upgrades remove the
 former `partner` command and legacy Partner/Classic/Graphical shortcuts.
 
 Every native build compiles the platform-neutral Retro Vault request and JSON
-core from a pinned `retro-plastics/squid-server` revision and the exact
-portable wire-protocol engine from a pinned `retro-plastics/libsquid` revision
+core from the configured `retro-plastics/squid-server` revision and the exact
+portable wire-protocol engine from the configured `retro-plastics/libsquid` revision
 directly into the emulator. The wrapper only connects emulated SIO bytes to
 the library and preserves channel-3 packet boundaries. HTTPS uses libcurl.
 No `squid-server` executable, plugin, `socat` bridge,
@@ -126,7 +126,10 @@ these GitHub release assets:
 - macOS arm64 and x86_64 `.pkg` installers and portable `.tar.gz` archives
 - Windows x86_64 Inno Setup `.exe` and portable `.zip`
 
-The release uses pinned udap, vcpkg, ImGui, and JSON dependencies. vcpkg's
+The release uses a pinned vcpkg for the system libraries. Dear ImGui,
+nlohmann/json, stb, udap, squid-server, and libsquid are source packages that
+CMake fetches at the newest revision of their configured ref (see the
+`IDP_*_REF` options in the README). vcpkg's
 static triplets and static compiler runtimes are used where the platform
 supports them. Kernel/OS interfaces remain native: glibc and OpenGL on Ubuntu,
 Apple system frameworks on macOS, and Windows system DLLs. The staging check

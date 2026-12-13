@@ -58,6 +58,18 @@ option(IDP_BUILD_PROBES
     "Build developer-only floppy and GDP diagnostic probes" OFF)
 option(IDP_RELEASE_IPO
     "Enable interprocedural optimization in Release builds" ON)
+set(IDP_IMGUI_REF "docking" CACHE STRING
+    "Dear ImGui revision (branch, tag or commit)")
+mark_as_advanced(IDP_IMGUI_REF)
+set(IDP_JSON_REF "develop" CACHE STRING
+    "nlohmann/json revision (branch, tag or commit)")
+mark_as_advanced(IDP_JSON_REF)
+set(IDP_STB_REF "master" CACHE STRING
+    "stb single-file libraries revision (branch, tag or commit)")
+mark_as_advanced(IDP_STB_REF)
+set(IDP_UDAP_REF "main" CACHE STRING
+    "udap debugger library revision (branch, tag or commit)")
+mark_as_advanced(IDP_UDAP_REF)
 set(IDP_RETROVAULT_REF "main" CACHE STRING
     "squid-server revision providing the Retro Vault request implementation")
 mark_as_advanced(IDP_RETROVAULT_REF)
@@ -234,47 +246,45 @@ if(WIN32)
     link_libraries(GLEW::GLEW ws2_32)
 endif()
 
-# --- Dear ImGui via FetchContent ---
-include(FetchContent)
-FetchContent_Declare(
-    imgui
-    GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG        fd13a1e8923a0a7077b404fc36fd063b25a0c0b5
-    GIT_SHALLOW    TRUE
-)
-FetchContent_MakeAvailable(imgui)
+# --- Source packages (third_party/, see cmake/IdpPackages.cmake) ---
+include(cmake/IdpPackages.cmake)
+
+# Dear ImGui's docking branch provides the multi-viewport support.
+idp_fetch_package(imgui https://github.com/ocornut/imgui.git
+    "${IDP_IMGUI_REF}" imgui_SOURCE_DIR)
 
 # Compile the platform-neutral Retro Vault request/JSON core and the exact
 # portable Squid wire engine into the emulator. The POSIX squid-server
 # executable, serial transport and plugin loader are not built or shipped.
-FetchContent_Declare(
-    retrovault_gateway
-    GIT_REPOSITORY https://github.com/retro-plastics/squid-server.git
-    GIT_TAG        ${IDP_RETROVAULT_REF}
-    GIT_SHALLOW    TRUE
-)
-FetchContent_GetProperties(retrovault_gateway)
-if(NOT retrovault_gateway_POPULATED)
-    FetchContent_Populate(retrovault_gateway)
-endif()
+idp_fetch_package(squid-server https://github.com/retro-plastics/squid-server.git
+    "${IDP_RETROVAULT_REF}" retrovault_gateway_SOURCE_DIR)
 set(IDP_RETROVAULT_SOURCE_DIRECTORY
     "${retrovault_gateway_SOURCE_DIR}/lib/retrovault")
 
 if(IDP_LIBSQUID_SOURCE_DIR)
     set(IDP_LIBSQUID_SOURCE_DIRECTORY "${IDP_LIBSQUID_SOURCE_DIR}")
 else()
-    FetchContent_Declare(
-        libsquid_internal
-        GIT_REPOSITORY https://github.com/retro-plastics/libsquid.git
-        GIT_TAG        ${IDP_LIBSQUID_REF}
-        GIT_SHALLOW    TRUE
-    )
-    FetchContent_GetProperties(libsquid_internal)
-    if(NOT libsquid_internal_POPULATED)
-        FetchContent_Populate(libsquid_internal)
-    endif()
-    set(IDP_LIBSQUID_SOURCE_DIRECTORY "${libsquid_internal_SOURCE_DIR}")
+    idp_fetch_package(libsquid https://github.com/retro-plastics/libsquid.git
+        "${IDP_LIBSQUID_REF}" IDP_LIBSQUID_SOURCE_DIRECTORY)
 endif()
+
+idp_fetch_package(json https://github.com/nlohmann/json.git
+    "${IDP_JSON_REF}" IDP_JSON_SOURCE_DIRECTORY)
+add_subdirectory("${IDP_JSON_SOURCE_DIRECTORY}"
+    "${CMAKE_BINARY_DIR}/third_party/json" EXCLUDE_FROM_ALL)
+
+# stb_image_write supplies the JPEG encoder of the MJPEG/AVI screen recorder.
+idp_fetch_package(stb https://github.com/nothings/stb.git
+    "${IDP_STB_REF}" IDP_STB_SOURCE_DIRECTORY)
+add_library(idp_stb INTERFACE)
+target_include_directories(idp_stb SYSTEM INTERFACE "${IDP_STB_SOURCE_DIRECTORY}")
+
+# udap DAP debugger (https://github.com/retro-vault/udap). Only the reusable
+# libraries are built here: libdap (DAP protocol) and the SDCC CDB/MAP
+# parsers. udap's own CMake files are not used because they assume udap is
+# the top-level project.
+idp_fetch_package(udap https://github.com/retro-vault/udap.git
+    "${IDP_UDAP_REF}" UDAP_DIR)
 
 set(IDP_IMGUI_OPENGL3_BACKEND
     "${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp")
@@ -305,26 +315,6 @@ target_link_libraries(imgui_lib PUBLIC SDL2::SDL2 OpenGL::GL)
 if(WIN32)
     target_link_libraries(imgui_lib PUBLIC GLEW::GLEW)
 endif()
-
-# --- udap DAP debugger (https://github.com/retro-vault/udap) ---
-# Sources are fetched by the Makefile into third_party/udap (gitignored,
-# always latest). Only the reusable libraries are built here: libdap
-# (DAP protocol) and the SDCC CDB/MAP parsers. udap's own CMake files
-# are not used because they assume udap is the top-level project.
-set(UDAP_DIR ${CMAKE_SOURCE_DIR}/third_party/udap)
-if(NOT EXISTS ${UDAP_DIR}/include/dap/target.h)
-    message(FATAL_ERROR
-        "udap sources not found at ${UDAP_DIR}.\n"
-        "Run 'make fetch' (or 'git clone https://github.com/retro-vault/udap.git ${UDAP_DIR}').")
-endif()
-
-FetchContent_Declare(
-    nlohmann_json
-    GIT_REPOSITORY https://github.com/nlohmann/json.git
-    GIT_TAG        v3.11.3
-    GIT_SHALLOW    TRUE
-)
-FetchContent_MakeAvailable(nlohmann_json)
 
 file(GLOB UDAP_DAP_SOURCES ${UDAP_DIR}/lib/dap/*.cpp)
 add_library(udap_dap STATIC ${UDAP_DAP_SOURCES})

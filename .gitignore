@@ -1,4 +1,5 @@
 # Build directories.
+/build/
 bin/
 dist/
 lab/
@@ -7,8 +8,8 @@ tools/zx0/bin/
 __pycache__/
 *.py[cod]
 
-# Fetched third-party sources (Makefile clones these; never commit).
-third_party/udap/
+# Source packages fetched by CMake (cmake/IdpPackages.cmake); never commit.
+/third_party/
 
 # AI
 .agents/
@@ -19,3 +20,7 @@ idp-emu.recent
 screenshots/
 recordings/
 tests/dump/
+
+# Assets (roms, etc.)
+/disks/
+partner_cmos.bin

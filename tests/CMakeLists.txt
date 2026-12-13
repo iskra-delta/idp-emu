@@ -338,7 +338,7 @@ add_executable(test_screen_recorder
 
 target_include_directories(test_screen_recorder PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_compile_definitions(test_screen_recorder PRIVATE IDP_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
-target_link_libraries(test_screen_recorder PRIVATE SDL2::SDL2)
+target_link_libraries(test_screen_recorder PRIVATE SDL2::SDL2 idp_stb)
 
 add_test(NAME screen_recorder_unit COMMAND test_screen_recorder)
 

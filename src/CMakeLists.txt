@@ -66,7 +66,7 @@ set(IDP_GUI_SOURCES
 )
 
 add_executable(idp-emu ${IDP_CORE_SOURCES} ${IDP_GUI_SOURCES})
-target_link_libraries(idp-emu PRIVATE chipsex imgui_lib SDL2::SDL2 PNG::PNG OpenGL::GL Threads::Threads udap_dap udap_sdcc idp_internal_squid nlohmann_json::nlohmann_json)
+target_link_libraries(idp-emu PRIVATE chipsex imgui_lib SDL2::SDL2 PNG::PNG OpenGL::GL Threads::Threads udap_dap udap_sdcc idp_internal_squid nlohmann_json::nlohmann_json idp_stb)
 target_compile_definitions(idp-emu PRIVATE IDP_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
 
 if(WIN32)

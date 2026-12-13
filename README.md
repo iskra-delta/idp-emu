@@ -41,6 +41,64 @@ libraries are carried inside the package.
 git clone https://github.com/tstih/idp-emu.git
 ```
 
+## Prerequisites
+
+The emulator compiles natively (no Docker) and needs:
+
+- CMake 3.21 or newer and a C++23 compiler (GCC or Clang)
+- Git, used to fetch the source packages and to derive the version
+- Python 3
+- SDL2, libpng, OpenGL, and libcurl development packages
+- `patchelf` on Linux, used by `cmake --install` to make the bundled
+  libraries relocatable (CMake checks for it at configure time)
+- Network access on the first configure, to download the source packages
+  (see below)
+
+On Ubuntu:
+
+```bash
+sudo apt install build-essential cmake git python3 pkg-config \
+  libsdl2-dev libpng-dev libgl-dev libcurl4-openssl-dev patchelf
+```
+
+Optional: `ninja-build` for faster builds, and `gdb` for debugging from
+VS Code (`F5`).
+
+### Source packages
+
+Dear ImGui, nlohmann/json, stb, udap, squid-server, and libsquid are not
+committed.
+Every CMake configure (`make`, VS Code `F5`, or raw `cmake`) manages them in
+`third_party/<name>`:
+
+- a missing package is cloned at the newest revision of its branch
+- an existing package is updated to the newest revision when the remote is
+  reachable
+- when the remote is not reachable, the cached copy is used, so once fetched
+  the emulator builds offline
+
+All build directories share the same copies, and deleting a build directory
+keeps them. Useful CMake options:
+
+| Option | Default | Purpose |
+|---|---|---|
+| `IDP_UPDATE_PACKAGES` | `ON` | `OFF` builds with the cached copies without checking for updates |
+| `IDP_IMGUI_REF` | `docking` | Dear ImGui branch, tag, or commit |
+| `IDP_JSON_REF` | `develop` | nlohmann/json branch, tag, or commit |
+| `IDP_STB_REF` | `master` | stb branch, tag, or commit |
+| `IDP_UDAP_REF` | `main` | udap branch, tag, or commit |
+| `IDP_RETROVAULT_REF` | `main` | squid-server branch, tag, or commit |
+| `IDP_LIBSQUID_REF` | `main` | libsquid branch, tag, or commit |
+| `IDP_PACKAGES_DIR` | `third_party` | Where the packages are kept |
+
+For example, `cmake -S . -B build -DIDP_IMGUI_REF=v1.93.1-docking` pins
+Dear ImGui to a release. A package directory without `.git` (an unpacked
+archive, for example) is used as it is and never updated.
+
+On macOS and Windows, the release workflow gets the libraries through vcpkg
+using the [`vcpkg.json`](vcpkg.json) manifest. See
+[Packaging and releases](docs/PACKAGING.md).
+
 ## Compile
 
 ```bash
