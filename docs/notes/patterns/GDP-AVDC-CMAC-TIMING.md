@@ -507,7 +507,7 @@ The monitor receives sync edges and timed video. It measures the line
 period, detects half-line phase and weaves the most recent two interlaced
 fields. Progressive lines are repeated. Its single 1080 × 624 aperture
 starts 14.625 µs after horizontal sync assertion and nine lines after
-vertical sync. These are position adjustments shared by every input.
+vertical sync at the default settings. These adjustments apply to both planes.
 A half pixel is one 48 MHz period. For locked text the first dot arrives
 after `(HSYNC + HBP + 3) × dots_per_character` dot periods. Changing
 the number of active rows or columns never recenters the picture.
@@ -522,6 +522,19 @@ These are model predictions. Analog jitter, monitor lock limits, exact
 propagation delays and PAL behavior have not been measured. Before any
 clocks have run the debugger retains a centered memory preview. MCP
 borderless captures use the first graphics word of the captured field.
+
+**Devices → Monitor** adjusts the viewing area after the two-bit video
+signals are combined and before phosphor persistence and CRT effects.
+The internal raster retains 1536 dot periods per line, including the
+overscan on both sides. The serial mouse applies the inverse adjustment
+when mapping the pointer to graphics coordinates.
+
+**View → SCN2674 AVDC** writes through the initialization port and
+restores the guest's IR pointer after each edit. DCLK and cell width
+change only the three high bits of PIO B. The displayed free-running
+rates exclude clock gating and ACLL waits. Capture and restore affect
+these clock settings and IR0–IR14 only. They do not rewind display RAM
+or a memory command interrupted by a buffer mode change.
 
 To test the porches, write `12h` to port `39h` to select IR2 and write
 two bytes to port `38h`. Allow three AVDC fields for both monitor fields
@@ -608,17 +621,27 @@ internal coordinate.
 
 On the Partner, IC26 on sheet 11 of the [GDP drawings](../../vendor/Graficna_kartica.pdf)
 latches DA4 through DA7 into CH0 through CH3. This selects sync-only
-interlace. The emulator approximates the observed dark alternate lines
-by retaining one field of interlaced text at a time. Each retrace replaces
-that field. Graphics retain their own EF9367 scan pattern. The phosphor
-decay and relative field phases still need comparison with a physical CRT.
+interlace. The Partner monitor model follows the reported increase in
+character height on hardware. Each text scan occupies two lines of the
+same field, starting at the active text origin. The most recent field
+supplies the text, leaving alternate lines clear for the EF9367. The
+monitor mixes each stroke with the graphics at its destination before
+applying geometry. Rows extending past the aperture are clipped.
+
+This is a display approximation. The SCN2674 still fetches the programmed
+number of scans per field and advances its row table, splits and interrupts
+at the original times. The height change applies to text, including cursor
+and underline, and leaves AVDC bitmap video and EF9367 timing unchanged.
+The relative phases and phosphor decay still need measurement on a CRT.
 
 To test, select IR1 by writing `11h` to `39h`, then write `AFh` in the
 standard 80-column mode or `BEh` in 132-column mode to `38h`. Restore
 `2Fh` or `3Eh` respectively. In a custom mode change only bit 7 of the
-value originally programmed. A solid vertical text stroke spanning
-26 rows of 11 lines lights 286 alternating lines per field. Restoring
-the original value lights 572 lines after the next two fields.
+value originally programmed. The standard 11 scans now occupy 22 field
+lines. Compare the [12-line example](../../screenshots/132x24-12.png)
+with [the same data in interlace](../../screenshots/132x24-12-interlace.png).
+The 12-line row pitch doubles from 24 to 48 pixels on the 624-pixel
+output. The fixed graphics ruler marks every 24 pixels.
 
 ### Buffer modes and bus ownership
 

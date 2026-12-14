@@ -507,7 +507,14 @@ Exact register decodes, interlace/split behavior, and GDP/AVDC command-cycle
 cases are recorded in
 [`GDP-AVDC-CMAC-TIMING.md`](../notes/patterns/GDP-AVDC-CMAC-TIMING.md).
 
-The character generator has a 2 KiB writable character RAM. Attribute bit 2
+The [GDP schematic, sheet 9/14](<../vendor/IDC-Partner GDP_nacrt.pdf#page=10>)
+shows four 2 KiB HM6116 SRAMs. IC19 and IC20 hold character codes (ASCD),
+and IC44 and IC45 hold attributes (ATTD). The same address selects one
+byte in each 4 KiB plane, giving 4,096 distinct text cells. With a linear
+screen starting at 0040h and ending at 0FFFh, 4,032 cells are available.
+Changing the AVDC buffer limit in IR09 cannot increase physical storage.
+
+The character generator has a separate 2 KiB writable character RAM. Attribute bit 2
 selects it instead of the character ROM, providing 128 user-defined characters
 with 16 scan-line bytes each. Character RAM is addressed as
 `0x2000 + (character & 0x7f) * 16 + line`. UDG bytes are mirrored relative

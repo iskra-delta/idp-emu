@@ -63,7 +63,7 @@ int main()
 
     display disp;
     disp.load_font("");
-    disp.set_phosphor_type(display::phosphor_type::green);
+    disp.set_monitor_type(monitor_type::green_crt);
 
     vt52_terminal term(false);
     term.put_char(0x1B); term.put_char('Y'); term.put_char(' '); term.put_char(' ');

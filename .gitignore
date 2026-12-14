@@ -16,5 +16,6 @@ __pycache__/
 idp-emu.config
 idp-emu.recent
 screenshots/
+!docs/screenshots/
 recordings/
 tests/dump/

@@ -1,6 +1,9 @@
 #include "display.hpp"
 #include "ef9367_font.hpp"
 #include <SDL.h>
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstring>
 #include <cstdlib>
 #include <fstream>
@@ -29,14 +32,9 @@ out vec4 FragColor;
 
 uniform sampler2D screen_texture;
 uniform vec2 resolution;
-uniform int monitor_mode;      // 0=green CRT, 1=orange CRT, 2=LCD, 3=color CRT, 4=flat, 5=BW CRT
 uniform vec3 phosphor_core;
 uniform vec3 phosphor_glow;
 uniform vec3 glass_ambient;
-uniform vec3 text_fg;
-uniform vec3 text_bg;
-uniform float text_reverse;
-uniform float text_force_background;
 uniform float time_sec;
 uniform float monitor_brightness;
 uniform float monitor_contrast;
@@ -52,29 +50,6 @@ float hash21(vec2 p) {
     return fract(p.x * p.y);
 }
 
-vec3 decode_index_rgb(int code) {
-    int idx = code & 0x0F;
-    int r = (idx >> 2) & 1;
-    int g = (idx >> 1) & 1;
-    int b = idx & 1;
-    int i = (idx >> 3) & 1;
-    float hi = (i != 0) ? 1.00 : 0.72;
-    return vec3(
-        (r != 0) ? hi : 0.0,
-        (g != 0) ? hi : 0.0,
-        (b != 0) ? hi : 0.0);
-}
-
-// The light level of highlighted AVDC text (232 of 255) is drawn in a lighter
-// tint of the monitor's own color, so that it stands out from regular text and
-// graphics (168).
-vec3 tint_light_level(vec3 color, float signal) {
-    float peak = max(max(phosphor_core.r, phosphor_core.g), max(phosphor_core.b, 0.001));
-    vec3 light = mix(phosphor_core / peak, vec3(1.0), 0.40);
-    float amount = smoothstep(0.70, 0.88, signal);
-    return mix(color, light * max(max(color.r, color.g), color.b), amount);
-}
-
 // Dark red where the picture is black; text, green backgrounds and graphics
 // keep their colors.
 vec3 warn_background(vec3 color, float signal, float mask) {
@@ -82,336 +57,101 @@ vec3 warn_background(vec3 color, float signal, float mask) {
     return mix(color, max(color, vec3(0.34, 0.0, 0.02)), black * mask);
 }
 
-float decode_mono_index_signal(float sample_r) {
-    return sample_r;
-}
-
-float source_sample(vec2 uv) {
-    // For green/orange CRT we need smooth resampling after barrel warp, otherwise
-    // nearest-neighbor pickup can drop thin glyph strokes at certain angles.
-    if (monitor_mode == 0 || monitor_mode == 1 || monitor_mode == 5) {
-        vec2 texel = 1.0 / resolution;
-        vec2 st = uv * resolution - vec2(0.5);
-        vec2 cell = floor(st);
-        vec2 w = fract(st);
-        // Smooth interpolation weights reduce staircase artifacts.
-        w = w * w * (3.0 - 2.0 * w);
-        vec2 uv00 = (cell + vec2(0.5, 0.5)) * texel;
-        vec2 uv10 = uv00 + vec2(texel.x, 0.0);
-        vec2 uv01 = uv00 + vec2(0.0, texel.y);
-        vec2 uv11 = uv00 + texel;
-        float s00 = texture(screen_texture, uv00).r;
-        float s10 = texture(screen_texture, uv10).r;
-        float s01 = texture(screen_texture, uv01).r;
-        float s11 = texture(screen_texture, uv11).r;
-        return mix(mix(s00, s10, w.x), mix(s01, s11, w.x), w.y);
-    }
-    return texture(screen_texture, uv).r;
-}
-
+// Smooth interpolation keeps thin strokes visible after the barrel warp.
 float crt_sample(vec2 uv) {
-    float s = source_sample(uv);
-    if (monitor_mode == 0 || monitor_mode == 1 || monitor_mode == 5) {
-        return decode_mono_index_signal(s);
-    }
-    return s;
+    vec2 texel = 1.0 / resolution;
+    vec2 st = uv * resolution - vec2(0.5);
+    vec2 cell = floor(st);
+    vec2 w = fract(st);
+    // Smooth interpolation weights reduce staircase artifacts.
+    w = w * w * (3.0 - 2.0 * w);
+    vec2 uv00 = (cell + vec2(0.5, 0.5)) * texel;
+    vec2 uv10 = uv00 + vec2(texel.x, 0.0);
+    vec2 uv01 = uv00 + vec2(0.0, texel.y);
+    vec2 uv11 = uv00 + texel;
+    float s00 = texture(screen_texture, uv00).r;
+    float s10 = texture(screen_texture, uv10).r;
+    float s01 = texture(screen_texture, uv01).r;
+    float s11 = texture(screen_texture, uv11).r;
+    return mix(mix(s00, s10, w.x), mix(s01, s11, w.x), w.y);
 }
 
+// Cool Retro Term-inspired CRT. Only the phosphor and glass colours vary.
 void main() {
-    vec2 uv = TexCoord;
     vec2 texel = 1.0 / resolution;
-    float edge_mask = 1.0;
+    vec2 cc = (TexCoord - 0.5) * 1.02;
+    float r2 = dot(cc, cc);
+    vec2 uv = cc * (1.0 + 0.035 * r2 + 0.055 * r2 * r2) + 0.5;
+    float edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
+    float edge_mask = smoothstep(-0.006, 0.004, edge);
+    uv = clamp(uv, 0.0, 1.0);
 
-    // Flat path: direct framebuffer presentation. No curvature, scanlines,
-    // bloom, mask, vignette or noise — maximum legibility.
-    if (monitor_mode == 4) {
-        float code_f = floor(texture(screen_texture, uv).r * 255.0 + 0.5);
-        int code = int(clamp(code_f, 0.0, 255.0));
-        vec3 color;
-        if (code >= 240) {
-            color = decode_index_rgb(code);
-        } else {
-            color = tint_light_level(phosphor_core * (code_f / 255.0), code_f / 255.0);
-        }
-        color = (color - vec3(0.5)) * monitor_contrast + vec3(0.5);
-        color *= monitor_brightness;
-        color = warn_background(clamp(color, vec3(0.0), vec3(1.0)), code_f / 255.0, 1.0);
-        FragColor = vec4(color, 1.0);
-        return;
-    }
+    // Preserve dark text strokes against bright inverse blocks.
+    float pixel_raw = crt_sample(uv);
+    float aa = 0.52 * pixel_raw;
+    aa += 0.14 * crt_sample(uv + vec2(texel.x, 0.0));
+    aa += 0.14 * crt_sample(uv - vec2(texel.x, 0.0));
+    aa += 0.09 * crt_sample(uv + vec2(0.0, texel.y));
+    aa += 0.09 * crt_sample(uv - vec2(0.0, texel.y));
+    aa += 0.01 * crt_sample(uv + texel);
+    aa += 0.01 * crt_sample(uv - texel);
+    float pixel = mix(pixel_raw, clamp(aa, 0.0, 1.0), smoothstep(0.0, 0.12, pixel_raw));
+    pixel = pow(clamp(pixel, 0.0, 1.0), 1.15);
 
-    // CRT path (green/orange): analog look, tuned to keep text legible.
-    if (monitor_mode != 2) {
-        // Mild underscan + subtle barrel distortion.
-        uv = (uv - 0.5) * 1.02 + 0.5;
+    float frame = floor(time_sec * 60.0);
+    float line = floor(uv.y * resolution.y);
+    float jitter = (hash21(vec2(line * 0.071, frame * 0.013)) - 0.5) * texel.x * 1.8;
+    float sway = sin(uv.y * 17.0 + time_sec * 1.4) * texel.x * 0.8;
+    float bend = sin(uv.y * 3.2 + time_sec * 0.7) * texel.x * 0.6;
+    vec2 retro_uv = clamp(uv + vec2(jitter + sway + bend, 0.0), 0.0, 1.0);
 
-        vec2 cc = uv - 0.5;
-        float r2 = dot(cc, cc);
-        uv = cc * (1.0 + 0.035 * r2 + 0.055 * r2 * r2) + 0.5;
+    float stable = pixel;
+    float jittered = crt_sample(retro_uv);
+    float beam_src = mix(stable, jittered, 0.20);
 
-        // Rounded corners / bezel cut with a soft transition to avoid dropped edge pixels.
-        float edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
-        edge_mask = smoothstep(-0.006, 0.004, edge);
-        uv = clamp(uv, 0.0, 1.0);
-    }
-
-    float pixel_code = source_sample(uv);
-    float pixel_raw = (monitor_mode == 0 || monitor_mode == 1 || monitor_mode == 5)
-        ? decode_mono_index_signal(pixel_code)
-        : pixel_code;
-    float pixel = pixel_raw;
-
-    // Post-warp antialiasing for CRT path: recover detail lost by curvature
-    // sampling. Center-weighted so glyph strokes stay sharp.
-    if (monitor_mode != 2) {
-        float aa = 0.52 * pixel_raw;
-        aa += 0.14 * crt_sample(uv + vec2(texel.x, 0.0));
-        aa += 0.14 * crt_sample(uv - vec2(texel.x, 0.0));
-        aa += 0.09 * crt_sample(uv + vec2(0.0, texel.y));
-        aa += 0.09 * crt_sample(uv - vec2(0.0, texel.y));
-        aa += 0.01 * crt_sample(uv + texel);
-        aa += 0.01 * crt_sample(uv - texel);
-        aa = clamp(aa, 0.0, 1.0);
-        if (monitor_mode == 0 || monitor_mode == 1 || monitor_mode == 5) {
-            // Preserve dark text strokes against bright inverse blocks.
-            float preserve = smoothstep(0.0, 0.12, pixel_raw);
-            pixel = mix(pixel_raw, aa, preserve);
-        } else {
-            pixel = aa;
-        }
-    }
-    if (monitor_mode == 0 || monitor_mode == 1 || monitor_mode == 5) {
-        // Slightly darken low-level phosphor drive so inverse backgrounds
-        // don't glow, without crushing standard-intensity text.
-        pixel = pow(clamp(pixel, 0.0, 1.0), 1.15);
-    }
-
-    // LCD path (Game Boy-like): reflective panel with dark ink on bright background.
-    if (monitor_mode == 2) {
-        float ink = 0.68 * pixel
-                  + 0.22 * texture(screen_texture, uv - vec2(texel.x * 1.2, 0.0)).r
-                  + 0.10 * texture(screen_texture, uv - vec2(0.0, texel.y * 0.7)).r;
-        float q = clamp(floor(ink * 4.0 + 0.001), 0.0, 3.0);
-        int level = int(q);
-
-        vec3 paper_top = vec3(0.93, 0.97, 0.80);
-        vec3 paper_bot = vec3(0.82, 0.90, 0.67);
-        vec3 paper = mix(paper_top, paper_bot, clamp(uv.y * 1.05, 0.0, 1.0));
-
-        // Four classic DMG-like green tones (bright -> dark).
-        vec3 pal0 = paper;
-        vec3 pal1 = vec3(0.67, 0.80, 0.49);
-        vec3 pal2 = vec3(0.39, 0.54, 0.26);
-        vec3 pal3 = vec3(0.15, 0.24, 0.11);
-        vec3 color = (level == 0) ? pal0
-                   : (level == 1) ? pal1
-                   : (level == 2) ? pal2
-                                  : pal3;
-
-        // Reflective sheen and panel texture.
-        float sheen = pow(1.0 - abs(uv.y * 2.0 - 1.0), 3.5) * 0.05;
-        float grain = (hash21(uv * resolution * 0.35 + time_sec * 0.03) - 0.5) * 0.02;
-        // The panel shows black as light paper: that is what turns red. The
-        // red is lighter here, so that the dark ink stays readable.
-        if (level == 0) {
-            color = mix(color, vec3(0.74, 0.27, 0.21), background_warning);
-        }
-        color += vec3(0.04, 0.05, 0.03) * sheen + vec3(grain);
-
-        // Pixel matrix + inter-cell gaps.
-        vec2 pix = fract(uv * resolution);
-        float gap_x = smoothstep(0.88, 0.995, pix.x);
-        float gap_y = smoothstep(0.86, 0.995, pix.y);
-        float grid = 1.0 - 0.10 * gap_x - 0.13 * gap_y;
-        color *= grid;
-
-        // Slight edge darkening.
-        vec2 vig = uv * (1.0 - uv);
-        color *= clamp(pow(vig.x * vig.y * 20.0, 0.12), 0.86, 1.0);
-
-        color = (color - vec3(0.5)) * monitor_contrast + vec3(0.5);
-        color *= monitor_brightness;
-        color *= edge_mask;
-        color = clamp(color, vec3(0.0), vec3(1.0));
-        FragColor = vec4(color, 1.0);
-        return;
-    }
-
-)"
-// MSVC limits one string literal to 16 KB, so the shader is in two parts.
-R"(
-    // Color CRT path: board-driven text color/mono controls, then analog CRT pass.
-    if (monitor_mode == 3) {
-        float px_code_f = floor(pixel_code * 255.0 + 0.5);
-        int px_code = int(clamp(px_code_f, 0.0, 255.0));
-        vec3 color;
-
-        if (px_code >= 240) {
-            // Indexed color path (0xF0..0xFF): low nibble = RGBI palette index.
-            color = decode_index_rgb(px_code);
-        } else {
-            // Grayscale fallback path (GDP graphics plane / legacy text paths).
-            float p = pixel;
-            if (text_reverse > 0.5) {
-                p = 1.0 - p;
-            }
-            vec3 fg = text_fg;
-            vec3 bg = text_bg;
-            if (text_force_background > 0.5) {
-                bg = max(bg, vec3(0.035, 0.035, 0.070));
-            }
-            color = mix(bg, fg, clamp(p, 0.0, 1.0));
-        }
-
-        float glow = 0.0;
-        glow += texture(screen_texture, uv).r * 0.28;
-        glow += texture(screen_texture, uv + vec2(texel.x * 1.0, 0.0)).r * 0.17;
-        glow += texture(screen_texture, uv - vec2(texel.x * 1.0, 0.0)).r * 0.17;
-        glow += texture(screen_texture, uv + vec2(texel.x * 2.5, 0.0)).r * 0.10;
-        glow += texture(screen_texture, uv - vec2(texel.x * 2.5, 0.0)).r * 0.10;
-        glow += texture(screen_texture, uv + vec2(0.0, texel.y * 1.0)).r * 0.09;
-        glow += texture(screen_texture, uv - vec2(0.0, texel.y * 1.0)).r * 0.09;
-        vec3 glow_tint = max(color, text_fg);
-        color += glow_tint * glow * 0.42 * monitor_bloom;
-
-        float scanline = 0.88 + 0.12 * sin(uv.y * resolution.y * 3.14159265);
-        color *= mix(1.0, scanline, clamp(monitor_scanline, 0.0, 1.6));
-
-        vec2 maskpix = fract(uv * resolution);
-        float slot = 0.95 + 0.05 * smoothstep(0.08, 0.55, maskpix.x) * (1.0 - smoothstep(0.72, 0.98, maskpix.x));
-        color *= mix(1.0, slot, clamp(monitor_mask, 0.0, 1.6));
-
-        vec2 vig = uv * (1.0 - uv);
-        float vig_mul = clamp(pow(vig.x * vig.y * 20.0, 0.10), 0.60, 1.0);
-        color *= mix(1.0, vig_mul, clamp(monitor_vignette, 0.0, 1.6));
-
-        float noise = (hash21(uv * resolution + time_sec * 12.0) - 0.5) * 0.003;
-        color += vec3(noise);
-
-        color = (color - vec3(0.5)) * monitor_contrast + vec3(0.5);
-        color *= monitor_brightness;
-        color = warn_background(clamp(color, vec3(0.0), vec3(1.0)), pixel_raw, edge_mask);
-        FragColor = vec4(color, 1.0);
-        return;
-    }
-
-    // BW CRT path: a higher-energy monochrome CRT inspired by the
-    // public cool-retro-term shader stack, adapted here to stay self-contained.
-    if (monitor_mode == 5) {
-        float frame = floor(time_sec * 60.0);
-        float line = floor(uv.y * resolution.y);
-        float jitter = (hash21(vec2(line * 0.071, frame * 0.013)) - 0.5) * texel.x * 1.8;
-        float sway = sin(uv.y * 17.0 + time_sec * 1.4) * texel.x * 0.8;
-        float bend = sin(uv.y * 3.2 + time_sec * 0.7) * texel.x * 0.6;
-        vec2 retro_uv = clamp(uv + vec2(jitter + sway + bend, 0.0), 0.0, 1.0);
-
-        float stable = pixel;
-        float jittered = crt_sample(retro_uv);
-        float beam_src = mix(stable, jittered, 0.20);
-
-        float bloom = 0.0;
-        bloom += stable * 0.24;
-        bloom += jittered * 0.20;
-        bloom += crt_sample(retro_uv + vec2(texel.x * 1.0, 0.0)) * 0.15;
-        bloom += crt_sample(retro_uv - vec2(texel.x * 1.0, 0.0)) * 0.15;
-        bloom += crt_sample(retro_uv + vec2(texel.x * 2.5, 0.0)) * 0.10;
-        bloom += crt_sample(retro_uv - vec2(texel.x * 2.5, 0.0)) * 0.10;
-        bloom += crt_sample(retro_uv + vec2(0.0, texel.y * 1.0)) * 0.06;
-        bloom += crt_sample(retro_uv - vec2(0.0, texel.y * 1.0)) * 0.06;
-
-        float beam = pow(clamp(beam_src, 0.0, 1.0), 0.70) * 0.84;
-        float glow_gate = smoothstep(0.18, 0.92, beam_src);
-        float trail = crt_sample(retro_uv - vec2(texel.x * 2.0, 0.0)) * 0.24;
-        vec3 color = phosphor_core * beam;
-        color += phosphor_glow * (bloom * 1.34 * monitor_bloom + trail * 0.34) * glow_gate;
-
-        float scanline = 0.80 + 0.20 * sin((retro_uv.y * resolution.y + 0.35) * 3.14159265);
-        float row_pulse = 0.95 + 0.05 * sin(retro_uv.y * resolution.y * 0.5 + time_sec * 16.0);
-        color *= mix(1.0, scanline * row_pulse, clamp(monitor_scanline, 0.0, 1.6));
-
-        vec2 maskpix = fract(retro_uv * resolution);
-        float mask_x = 0.86 + 0.14 * sin(maskpix.x * 3.14159265);
-        float mask_y = 0.92 + 0.08 * sin(maskpix.y * 6.28318530);
-        color *= mix(1.0, mask_x * mask_y, clamp(monitor_mask, 0.0, 1.6));
-
-        float static_noise = hash21(retro_uv * resolution * 0.75 + vec2(frame, frame * 0.37));
-        float fine_noise = hash21(retro_uv * resolution * 1.90 + vec2(time_sec * 21.0, time_sec * 13.0));
-        color += vec3((static_noise - 0.5) * 0.026 + (fine_noise - 0.5) * 0.008);
-
-        float sync_band = sin(retro_uv.y * 220.0 - time_sec * 11.0);
-        float sync_glow = smoothstep(0.90, 0.995, sync_band) * 0.05;
-        color += phosphor_glow * sync_glow * glow_gate;
-
-        vec2 vig = retro_uv * (1.0 - retro_uv);
-        float vig_mul = clamp(pow(vig.x * vig.y * 21.0, 0.12), 0.54, 1.0);
-        color *= mix(1.0, vig_mul, clamp(monitor_vignette, 0.0, 1.6));
-
-        color += glass_ambient;
-        color = min(color * 1.10, vec3(1.0));
-        color = (color - vec3(0.5)) * monitor_contrast + vec3(0.5);
-        color *= monitor_brightness;
-        color *= edge_mask;
-        color = warn_background(clamp(color, vec3(0.0), vec3(1.0)), pixel_raw, edge_mask);
-        FragColor = vec4(color, 1.0);
-        return;
-    }
-
-    // CRT bloom/halation: horizontal smear + local blur.
     float bloom = 0.0;
-    bloom += crt_sample(uv) * 0.28;
-    bloom += crt_sample(uv + vec2(texel.x * 1.0, 0.0)) * 0.17;
-    bloom += crt_sample(uv - vec2(texel.x * 1.0, 0.0)) * 0.17;
-    bloom += crt_sample(uv + vec2(texel.x * 2.5, 0.0)) * 0.10;
-    bloom += crt_sample(uv - vec2(texel.x * 2.5, 0.0)) * 0.10;
-    bloom += crt_sample(uv + vec2(0.0, texel.y * 1.0)) * 0.09;
-    bloom += crt_sample(uv - vec2(0.0, texel.y * 1.0)) * 0.09;
+    bloom += stable * 0.24;
+    bloom += jittered * 0.20;
+    bloom += crt_sample(retro_uv + vec2(texel.x * 1.0, 0.0)) * 0.15;
+    bloom += crt_sample(retro_uv - vec2(texel.x * 1.0, 0.0)) * 0.15;
+    bloom += crt_sample(retro_uv + vec2(texel.x * 2.5, 0.0)) * 0.10;
+    bloom += crt_sample(retro_uv - vec2(texel.x * 2.5, 0.0)) * 0.10;
+    bloom += crt_sample(retro_uv + vec2(0.0, texel.y * 1.0)) * 0.06;
+    bloom += crt_sample(retro_uv - vec2(0.0, texel.y * 1.0)) * 0.06;
 
-    // Calibrate the beam so the full 0..255 phosphor-drive range maps into
-    // 0..1 instead of overdriving (the old 1.45 gain clipped both the normal
-    // and highlight text levels to solid green, erasing the highlight/inverse
-    // attributes). Standard text now lands below clip; highlight reaches full.
-    float beam = pow(pixel, 0.78) * 0.60;
-    float trail = crt_sample(uv - vec2(texel.x * 2.0, 0.0)) * 0.18;
-    float bloom_weight = 1.0;
-    if (monitor_mode == 0 || monitor_mode == 1) {
-        // Steeper knee so halation lifts only the bright (highlight/inverse)
-        // levels to full, keeping normal text distinctly dimmer than highlight.
-        bloom_weight = smoothstep(0.55, 0.95, pixel);
-    }
+    float beam = pow(clamp(beam_src, 0.0, 1.0), 0.70) * 0.84;
+    float glow_gate = smoothstep(0.18, 0.92, beam_src);
+    float trail = crt_sample(retro_uv - vec2(texel.x * 2.0, 0.0)) * 0.24;
     vec3 color = phosphor_core * beam;
-    color += phosphor_glow * (bloom * 1.22 * monitor_bloom + trail * 0.25) * bloom_weight;
-    color = tint_light_level(min(color, vec3(1.0)), pixel_raw);
+    color += phosphor_glow * (bloom * 1.34 * monitor_bloom + trail * 0.34) * glow_gate;
 
-    // Stable scanlines (removed time-drift to avoid visible blinking).
-    float scanline = 0.88 + 0.12 * sin(uv.y * resolution.y * 3.14159265);
-    color *= mix(1.0, scanline, clamp(monitor_scanline, 0.0, 1.6));
+    float scanline = 0.80 + 0.20 * sin((retro_uv.y * resolution.y + 0.35) * 3.14159265);
+    float row_pulse = 0.95 + 0.05 * sin(retro_uv.y * resolution.y * 0.5 + time_sec * 16.0);
+    color *= mix(1.0, scanline * row_pulse, clamp(monitor_scanline, 0.0, 1.6));
 
-    // Slot mask / phosphor grille.
-    vec2 maskpix = fract(uv * resolution);
-    float slot = 0.95 + 0.05 * smoothstep(0.08, 0.55, maskpix.x) * (1.0 - smoothstep(0.72, 0.98, maskpix.x));
-    color *= mix(1.0, slot, clamp(monitor_mask, 0.0, 1.6));
+    vec2 maskpix = fract(retro_uv * resolution);
+    float mask_x = 0.86 + 0.14 * sin(maskpix.x * 3.14159265);
+    float mask_y = 0.92 + 0.08 * sin(maskpix.y * 6.28318530);
+    color *= mix(1.0, mask_x * mask_y, clamp(monitor_mask, 0.0, 1.6));
 
-    // Very mild analog shimmer/noise.
-    float flicker = 0.998 + 0.002 * sin(time_sec * 7.0);
-    float noise = (hash21(uv * resolution + time_sec * 12.0) - 0.5) * 0.003;
-    color *= flicker;
-    color += vec3(noise);
+    float static_noise = hash21(retro_uv * resolution * 0.75 + vec2(frame, frame * 0.37));
+    float fine_noise = hash21(retro_uv * resolution * 1.90 + vec2(time_sec * 21.0, time_sec * 13.0));
+    color += vec3((static_noise - 0.5) * 0.026 + (fine_noise - 0.5) * 0.008);
 
-    // Vignette (darker edges, kept gentle so corner text stays readable).
-    vec2 vig = uv * (1.0 - uv);
-    float vig_mul = clamp(pow(vig.x * vig.y * 20.0, 0.10), 0.60, 1.0);
+    float sync_band = sin(retro_uv.y * 220.0 - time_sec * 11.0);
+    float sync_glow = smoothstep(0.90, 0.995, sync_band) * 0.05;
+    color += phosphor_glow * sync_glow * glow_gate;
+
+    vec2 vig = retro_uv * (1.0 - retro_uv);
+    float vig_mul = clamp(pow(vig.x * vig.y * 21.0, 0.12), 0.54, 1.0);
     color *= mix(1.0, vig_mul, clamp(monitor_vignette, 0.0, 1.6));
 
-    // Ambient glass lift.
     color += glass_ambient;
-
-    // Keep thin AVDC glyphs visible.
-    color = min(color * 1.16, vec3(1.0));
+    color = min(color * 1.10, vec3(1.0));
     color = (color - vec3(0.5)) * monitor_contrast + vec3(0.5);
     color *= monitor_brightness;
     color *= edge_mask;
     color = warn_background(clamp(color, vec3(0.0), vec3(1.0)), pixel_raw, edge_mask);
-
     FragColor = vec4(color, 1.0);
 }
 )";
@@ -428,9 +168,9 @@ void display::init()
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-    // CRT output texture (RGBA, post-shader)
-    glGenTextures(1, &crt_tex_);
-    glBindTexture(GL_TEXTURE_2D, crt_tex_);
+    // Shared RGBA output for the CRT pass and direct flat uploads.
+    glGenTextures(1, &output_tex_);
+    glBindTexture(GL_TEXTURE_2D, output_tex_);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, FB_W, FB_H, 0,
                  GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -442,7 +182,7 @@ void display::init()
     glGenFramebuffers(1, &fbo_);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                           GL_TEXTURE_2D, crt_tex_, 0);
+                           GL_TEXTURE_2D, output_tex_, 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
         std::cerr << "[error] CRT framebuffer incomplete\n";
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -454,14 +194,14 @@ void display::init()
     if (disable_shader)
     {
         shader_ = 0;
-        std::cerr << "[warning] IDP_EMU_NO_SHADER=1 -> using raw framebuffer output\n";
+        std::cerr << "[warning] IDP_EMU_NO_SHADER=1 -> using flat output\n";
     }
     else
     {
         // CRT shader
         shader_ = compile_shader(crt_vert_src, crt_frag_src);
         if (!shader_)
-            std::cerr << "[warning] CRT/LCD shader unavailable, using raw framebuffer output\n";
+            std::cerr << "[warning] CRT shader unavailable, using flat output\n";
     }
 
     if (shader_)
@@ -492,7 +232,7 @@ void display::shutdown()
     if (shader_) glDeleteProgram(shader_);
     if (fbo_) glDeleteFramebuffers(1, &fbo_);
     if (source_tex_) glDeleteTextures(1, &source_tex_);
-    if (crt_tex_) glDeleteTextures(1, &crt_tex_);
+    if (output_tex_) glDeleteTextures(1, &output_tex_);
     if (vbo_) glDeleteBuffers(1, &vbo_);
     if (vao_) glDeleteVertexArrays(1, &vao_);
 }
@@ -540,45 +280,114 @@ bool display::load_font(const std::string &path)
     return true;
 }
 
-void display::update()
+// Resample the mixed DAC output before phosphor persistence and CRT effects.
+// Interpolate mono intensity to keep thin strokes visible during reduction.
+// Indexed colours are codes, so always select an intact sample for them.
+void display::present_gdp_raster(const uint8_t *raster, int width, int height, int left, int top)
 {
-    if (phosphor_ == phosphor_type::color || phosphor_ == phosphor_type::flat) {
-        // Preserve pixel codes exactly: color mode keeps indexed values,
-        // flat mode has no phosphor persistence by design.
-        memcpy(ghost_fb_.data(), fb_.data(), fb_.size());
-    } else {
-        const uint16_t base_decay = (phosphor_ == phosphor_type::lcd) ? 214u : 224u;
-        const float persistence = clampf(monitor_persistence_, 0.20f, 1.15f);
-        uint16_t decay = (uint16_t)(base_decay * persistence);
-        if (decay > 255u)
-            decay = 255u;
-        for (size_t i = 0; i < (size_t)(FB_W * FB_H); i++)
-        {
-            const uint8_t cur = fb_[i];
-            if (cur >= 240u) {
-                // Keep indexed AVDC text pixels exact even on mono CRT modes.
-                ghost_fb_[i] = cur;
-                continue;
-            }
-            const uint8_t prev = ghost_fb_[i];
-            const uint8_t prev_mono = (prev >= 240u) ? 0u : prev;
-            const uint8_t decayed = (uint8_t)(((uint16_t)prev_mono * decay) >> 8);
-            ghost_fb_[i] = (cur > decayed) ? cur : decayed;
+    if (geometry_ == monitor_geometry{}) {
+        for (int y = 0; y < FB_H; ++y)
+            std::memcpy(fb_.data() + y * FB_W, raster + (y + top) * width + left, FB_W);
+        return;
+    }
+    struct sample {
+        int index, fraction;
+        explicit sample(float p) : index(int(std::floor(p))),
+                                   fraction(int((p - index) * 256 + 0.5f)) {}
+        sample() = default;
+    };
+    const auto mix = [](int a, int b, int fraction) {
+        if (a >= 240 || b >= 240) return fraction < 128 ? a : b;
+        return (a * (256 - fraction) + b * fraction + 128) >> 8;
+    };
+    std::array<sample, FB_W> xs;
+    for (int x = 0; x < FB_W; ++x) xs[x] = sample(geometry_.source_x(x) + left);
+    for (int y = 0; y < FB_H; ++y) {
+        const sample sy(geometry_.source_y(y) + top);
+        const auto row = [&](int i) { return unsigned(i) < unsigned(height) ? raster + width * i : nullptr; };
+        const auto *a = row(sy.index);
+        const auto *b = row(sy.index + 1);
+        for (int x = 0; x < FB_W; ++x) {
+            const auto [i, fraction] = xs[x];
+            const auto read = [&](const uint8_t *p) {
+                if (!p || i < -1 || i >= width) return 0;
+                return mix(i < 0 ? 0 : p[i], i + 1 < width ? p[i + 1] : 0, fraction);
+            };
+            fb_[y * FB_W + x] = uint8_t(mix(read(a), read(b), sy.fraction));
         }
     }
+}
 
+void display::set_monitor_type(monitor_type type)
+{
+    if (monitor_ != type) {
+        monitor_ = type;
+        std::fill(ghost_fb_.begin(), ghost_fb_.end(), 0);
+    }
+}
+
+void display::upload_flat()
+{
+    // Convert the DAC levels once per palette entry. Flat output goes directly
+    // to the same texture used for display, screenshots and recordings.
+    const bool lcd = monitor_ == monitor_type::lcd;
+    const bool orange = monitor_ == monitor_type::orange_flat || monitor_ == monitor_type::orange_crt;
+    const bool white = monitor_ == monitor_type::bw_flat || monitor_ == monitor_type::bw_crt;
+    using rgb = std::array<float, 3>;
+    const rgb ink = lcd ? rgb{0.15f, 0.24f, 0.11f} :
+                    orange ? rgb{1.0f, 0.48f, 0.13f} :
+                    white ? rgb{1.0f, 1.0f, 1.0f} : rgb{0.45f, 1.0f, 0.50f};
+    const rgb paper = lcd ? rgb{0.88f, 0.94f, 0.74f} : rgb{};
+    const rgb warning = lcd ? rgb{0.74f, 0.27f, 0.21f} : rgb{0.34f, 0.0f, 0.02f};
+    std::array<rgba, 256> palette;
+    for (unsigned code = 0; code < palette.size(); ++code) {
+        const float level = code / 255.0f;
+        // Highlighted text is lighter than the regular phosphor colour.
+        const float t = clampf((level - 0.70f) / 0.18f, 0.0f, 1.0f);
+        const float highlight = lcd ? 0.0f : 0.40f * t * t * (3.0f - 2.0f * t);
+        const float w = clampf((level - 0.02f) / 0.18f, 0.0f, 1.0f);
+        const float warn = background_warning_ ? 1.0f - w * w * (3.0f - 2.0f * w) : 0.0f;
+        for (int c = 0; c < 3; ++c) {
+            const float fg = ink[c] + (1.0f - ink[c]) * highlight;
+            float value = paper[c] + (fg - paper[c]) * level;
+            value = ((value - 0.5f) * monitor_contrast_ + 0.5f) * monitor_brightness_;
+            value = clampf(value, 0.0f, 1.0f);
+            const float target = lcd || warning[c] > value ? warning[c] : value;
+            palette[code][c] = uint8_t(std::nearbyint(255.0f * (value + (target - value) * warn)));
+        }
+        palette[code][3] = 255;
+    }
+
+    flat_pixels_.resize(fb_.size());
+    for (size_t i = 0; i < fb_.size(); ++i)
+        flat_pixels_[i] = palette[fb_[i]];
+    glBindTexture(GL_TEXTURE_2D, output_tex_);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, FB_W, FB_H,
+                    GL_RGBA, GL_UNSIGNED_BYTE, flat_pixels_.data());
+}
+
+void display::update()
+{
+    if (!crt_active()) {
+        upload_flat();
+        return;
+    }
+
+    const auto decay = std::min(255, int(224.0f * monitor_persistence_));
+    for (size_t i = 0; i < fb_.size(); ++i) {
+        const auto faded = uint8_t((ghost_fb_[i] * decay) >> 8);
+        ghost_fb_[i] = std::max(fb_[i], faded);
+    }
     glBindTexture(GL_TEXTURE_2D, source_tex_);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, FB_W, FB_H,
                     GL_RED, GL_UNSIGNED_BYTE, ghost_fb_.data());
-
-    if (shader_)
-        apply_crt();
+    apply_crt();
 }
 
 bool display::capture_rgba(std::vector<uint8_t> &pixels, int &width, int &height,
                            std::string &error) const
 {
-    const GLuint texture = shader_ ? crt_tex_ : source_tex_;
+    const GLuint texture = get_texture();
     if (!texture)
     {
         error = "The Partner display is not initialized.";
@@ -651,7 +460,6 @@ void display::apply_crt()
                 (float)FB_W, (float)FB_H);
     glUniform1f(glGetUniformLocation(shader_, "time_sec"),
                 (float)SDL_GetTicks() * 0.001f);
-    glUniform1i(glGetUniformLocation(shader_, "monitor_mode"), (int)phosphor_);
     glUniform1f(glGetUniformLocation(shader_, "monitor_brightness"), monitor_brightness_);
     glUniform1f(glGetUniformLocation(shader_, "monitor_contrast"), monitor_contrast_);
     glUniform1f(glGetUniformLocation(shader_, "monitor_bloom"), monitor_bloom_);
@@ -659,36 +467,20 @@ void display::apply_crt()
     glUniform1f(glGetUniformLocation(shader_, "monitor_mask"), monitor_mask_strength_);
     glUniform1f(glGetUniformLocation(shader_, "monitor_vignette"), monitor_vignette_);
     glUniform1f(glGetUniformLocation(shader_, "background_warning"), background_warning_ ? 1.0f : 0.0f);
-    glUniform3f(glGetUniformLocation(shader_, "text_fg"), text_fg_r_, text_fg_g_, text_fg_b_);
-    glUniform3f(glGetUniformLocation(shader_, "text_bg"), text_bg_r_, text_bg_g_, text_bg_b_);
-    glUniform1f(glGetUniformLocation(shader_, "text_reverse"), text_reverse_video_ ? 1.0f : 0.0f);
-    glUniform1f(glGetUniformLocation(shader_, "text_force_background"), text_force_background_ ? 1.0f : 0.0f);
-    if (phosphor_ == phosphor_type::flat) {
-        // Clean green-on-black; intensity comes straight from the framebuffer.
-        glUniform3f(glGetUniformLocation(shader_, "phosphor_core"), 0.45f, 1.00f, 0.50f);
-        glUniform3f(glGetUniformLocation(shader_, "phosphor_glow"), 0.0f, 0.0f, 0.0f);
-        glUniform3f(glGetUniformLocation(shader_, "glass_ambient"), 0.0f, 0.0f, 0.0f);
-    } else if (phosphor_ == phosphor_type::orange) {
-        glUniform3f(glGetUniformLocation(shader_, "phosphor_core"), 1.72f, 0.83f, 0.22f);
-        glUniform3f(glGetUniformLocation(shader_, "phosphor_glow"), 1.05f, 0.48f, 0.12f);
-        glUniform3f(glGetUniformLocation(shader_, "glass_ambient"), 0.024f, 0.012f, 0.004f);
-    } else if (phosphor_ == phosphor_type::color) {
-        glUniform3f(glGetUniformLocation(shader_, "phosphor_core"), 0.92f, 0.92f, 0.92f);
-        glUniform3f(glGetUniformLocation(shader_, "phosphor_glow"), 0.62f, 0.62f, 0.62f);
-        glUniform3f(glGetUniformLocation(shader_, "glass_ambient"), 0.012f, 0.012f, 0.012f);
-    } else if (phosphor_ == phosphor_type::retro_cool) {
+
+    // Match the original cool white beam gain in all three colour presets.
+    if (monitor_ == monitor_type::orange_crt) {
+        glUniform3f(glGetUniformLocation(shader_, "phosphor_core"), 1.07f, 0.52f, 0.14f);
+        glUniform3f(glGetUniformLocation(shader_, "phosphor_glow"), 0.68f, 0.31f, 0.08f);
+        glUniform3f(glGetUniformLocation(shader_, "glass_ambient"), 0.012f, 0.006f, 0.002f);
+    } else if (monitor_ == monitor_type::green_crt) {
+        glUniform3f(glGetUniformLocation(shader_, "phosphor_core"), 0.19f, 1.07f, 0.24f);
+        glUniform3f(glGetUniformLocation(shader_, "phosphor_glow"), 0.08f, 0.68f, 0.18f);
+        glUniform3f(glGetUniformLocation(shader_, "glass_ambient"), 0.004f, 0.011f, 0.004f);
+    } else {
         glUniform3f(glGetUniformLocation(shader_, "phosphor_core"), 1.04f, 1.05f, 1.07f);
         glUniform3f(glGetUniformLocation(shader_, "phosphor_glow"), 0.62f, 0.64f, 0.68f);
         glUniform3f(glGetUniformLocation(shader_, "glass_ambient"), 0.006f, 0.006f, 0.008f);
-    } else if (phosphor_ == phosphor_type::lcd) {
-        // Unused in LCD mode but still set for completeness.
-        glUniform3f(glGetUniformLocation(shader_, "phosphor_core"), 0.0f, 0.0f, 0.0f);
-        glUniform3f(glGetUniformLocation(shader_, "phosphor_glow"), 0.0f, 0.0f, 0.0f);
-        glUniform3f(glGetUniformLocation(shader_, "glass_ambient"), 0.0f, 0.0f, 0.0f);
-    } else {
-        glUniform3f(glGetUniformLocation(shader_, "phosphor_core"), 0.29f, 1.62f, 0.36f);
-        glUniform3f(glGetUniformLocation(shader_, "phosphor_glow"), 0.11f, 0.92f, 0.24f);
-        glUniform3f(glGetUniformLocation(shader_, "glass_ambient"), 0.008f, 0.022f, 0.008f);
     }
 
     glBindVertexArray(vao_);
@@ -739,6 +531,7 @@ void display::set_monitor_persistence(float v)
 
 void display::reset_monitor_tuning()
 {
+    geometry_ = {};
     monitor_brightness_ = 1.00f;
     monitor_contrast_ = 1.00f;
     monitor_bloom_ = 1.00f;
@@ -746,20 +539,6 @@ void display::reset_monitor_tuning()
     monitor_mask_strength_ = 1.00f;
     monitor_vignette_ = 1.00f;
     monitor_persistence_ = 0.78f;
-}
-
-void display::set_text_palette_rgb(float fg_r, float fg_g, float fg_b,
-                                   float bg_r, float bg_g, float bg_b,
-                                   bool reverse_video, bool force_background)
-{
-    text_fg_r_ = clampf(fg_r, 0.0f, 1.0f);
-    text_fg_g_ = clampf(fg_g, 0.0f, 1.0f);
-    text_fg_b_ = clampf(fg_b, 0.0f, 1.0f);
-    text_bg_r_ = clampf(bg_r, 0.0f, 1.0f);
-    text_bg_g_ = clampf(bg_g, 0.0f, 1.0f);
-    text_bg_b_ = clampf(bg_b, 0.0f, 1.0f);
-    text_reverse_video_ = reverse_video;
-    text_force_background_ = force_background;
 }
 
 void display::set_content_area(int width, int height)

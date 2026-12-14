@@ -22,10 +22,7 @@ public:
         uint8_t rgb_fg = 0, rgb_bg = 0;
         bool color = false, warning = false;
         bool single_field = false, odd = false;
-    };
-
-    struct palette {
-        float r = 0.92f, g = 0.94f, b = 0.96f, bg = 0;
+        int16_t interlaced_text_line = -1;
     };
 
 private:
@@ -33,11 +30,17 @@ private:
         int16_t x, y;
         video signal;
     };
-    static constexpr int stride = (display::FB_W + 7) / 8;
+    // Keep a full 64 us line, including video outside the normal aperture.
+    // Align the extra left margin to a byte for the packed graphics plane.
+    static constexpr int left_margin = (horizontal_delay / 2 + 7) & ~7;
+    static constexpr int top_margin = 2 * vertical_delay;
+    static constexpr int width = 1536;
+    static constexpr int height = display::FB_H + top_margin;
+    static constexpr int stride = width / 8;
+    std::vector<uint8_t> raster = std::vector<uint8_t>(width * height);
     struct field {
-        std::vector<uint8_t> graphics = std::vector<uint8_t>(stride * display::FB_H);
+        std::vector<uint8_t> graphics = std::vector<uint8_t>(stride * height);
         std::vector<span> text;
-        palette tint;
         bool warning = false;
         int graphics_x = display::FB_W, graphics_y = display::FB_H;
 
@@ -50,9 +53,11 @@ private:
         }
 
         void word(int x, int y, unsigned bits) {
-            if (y < 0 || y >= display::FB_H || x <= -16 || x >= display::FB_W) return;
-            graphics_x = std::min(graphics_x, x);
-            graphics_y = std::min(graphics_y, y);
+            x += left_margin;
+            y += top_margin;
+            if (y < 0 || y >= height || x <= -16 || x >= width) return;
+            graphics_x = std::min(graphics_x, x - left_margin);
+            graphics_y = std::min(graphics_y, y - top_margin);
             if (!bits) return;
             if (x < 0) {
                 bits >>= -x;
@@ -65,20 +70,31 @@ private:
         }
 
         void add(int x, int y, video signal) {
+            x += 2 * left_margin;
+            y += top_margin;
             warning |= signal.warning;
-            if (signal.count && x + signal.count * signal.spacing > 0 &&
-                x < display::FB_W * 2 && y >= 0 && y < display::FB_H)
-                text.push_back({int16_t(x), int16_t(y), signal});
+            if (!signal.count || x + signal.count * signal.spacing <= 0 || x >= width * 2)
+                return;
+
+            // Keep the first active line at its porch-defined position. In
+            // sync-only text mode each glyph scan occupies two successive
+            // lines of the same field. Mix each with its own GDP scan line.
+            const bool tall = signal.interlaced_text_line >= 0;
+            if (tall) y += 2 * signal.interlaced_text_line;
+            for (int i = 0; i <= int(tall); ++i, y += 2) {
+                if (y >= 0 && y < height)
+                    text.push_back({int16_t(x), int16_t(y), signal});
+            }
         }
 
-        void draw(display &disp, bool repeat, bool latest) const {
-            for (int y = 0; y < display::FB_H; ++y) {
+        void draw(uint8_t *pixels, bool color, bool repeat, bool latest) const {
+            for (int y = 0; y < height; ++y) {
                 for (int byte = 0; byte < stride; ++byte) {
                     unsigned bits = graphics[y * stride + byte];
                     while (bits) {
                         const int x = byte * 8 + std::countr_zero(bits);
-                        disp.set_level_pixel(x, y, normal);
-                        if (repeat) disp.set_level_pixel(x, y + 1, normal);
+                        pixels[y * width + x] = normal;
+                        if (repeat && y + 1 < height) pixels[(y + 1) * width + x] = normal;
                         bits &= bits - 1;
                     }
                 }
@@ -91,35 +107,31 @@ private:
                 if (v.single_field && !latest) continue;
                 const int top = s.y + (repeat && v.single_field && v.odd);
                 const int bottom = top + (repeat && !v.single_field);
-                const bool rgb = v.color && disp.get_phosphor_type() == display::phosphor_type::color;
-                const bool blend = !rgb && !v.bg;
+                const bool rgb = v.color && color;
                 for (int i = 0; i < v.count; ++i) {
                     const bool on = v.dots & (1u << i);
                     const int level = rgb ? (on ? v.rgb_fg : v.rgb_bg) : (on ? v.fg : v.bg);
                     if (!level) continue;
                     const int left = s.x + i * v.spacing;
                     const int right = left + v.spacing;
-                    // Transparent dots share fractional coverage. Opaque
-                    // spans use a common rounded boundary on both sides.
-                    const int start = std::max(0, (left + !blend) / 2);
-                    const int end = std::min(display::FB_W, (right + 1) / 2);
-                    for (int py = top; py <= bottom && py < display::FB_H; ++py) {
+                    // Foreground and background dots share fractional edge
+                    // pixels equally. Only indexed colour needs whole pixels.
+                    const int start = std::max(0, (left + rgb) / 2);
+                    const int end = std::min(width, (right + 1) / 2);
+                    for (int py = top; py <= bottom && py < height; ++py) {
                         for (int px = start; px < end; ++px) {
                             if (rgb) {
-                                disp.set_index_pixel(px, py, level & 15);
+                                pixels[py * width + px] = 0xF0 | (level & 15);
                                 continue;
                             }
                             // GDP drives bit 1 of the two-bit mono DAC.
                             const bool lit = graphics[s.y * stride + px / 8] & (1 << (px & 7));
-                            int value = lit ? (level == dark || level == bright ? bright : normal)
-                                            : level;
-                            if (blend) {
-                                const int coverage = std::min(right, 2 * px + 2) - std::max(left, 2 * px);
-                                const int below = lit ? normal : black;
-                                value = std::min(bright, disp.data()[py * display::FB_W + px] +
-                                                 (value - below) * coverage / 2);
-                            }
-                            disp.set_level_pixel(px, py, uint8_t(value));
+                            const int value = lit ? (level == dark || level == bright ? bright : normal)
+                                                  : level;
+                            const int coverage = std::min(right, 2 * px + 2) - std::max(left, 2 * px);
+                            const int below = lit ? normal : black;
+                            auto &pixel = pixels[py * width + px];
+                            pixel = uint8_t(std::min(bright, pixel + (value - below) * coverage / 2));
                         }
                     }
                 }
@@ -151,7 +163,7 @@ public:
         y = 2 * (lines - vertical_delay) + odd;
     }
 
-    void vertical_sync(int64_t time, palette tint) {
+    void vertical_sync(int64_t time) {
         // A pulse halfway between horizontal edges marks the other field.
         const auto phase = time - last_h;
         const bool half = line_period && phase * 4 > line_period && phase * 4 < 3 * line_period;
@@ -161,7 +173,6 @@ public:
             std::swap(completed[odd], writing);
         }
         writing.clear();
-        writing.tint = tint;
         started = true;
         odd = half;
         last_v = time;
@@ -179,9 +190,8 @@ public:
 
     // Inspection before any clocks have run. Neither buffer is fed back
     // into the live beam or the signal generators.
-    void begin_snapshot(palette tint) {
+    void begin_snapshot() {
         reset();
-        completed[0].tint = tint;
         weaving = true;
     }
     void snapshot_word(int x, int row, uint16_t bits) { completed[0].word(x, row, bits); }
@@ -190,15 +200,16 @@ public:
     int graphics_x() const { return completed[0].graphics_x; }
     int graphics_y() const { return completed[0].graphics_y; }
 
-    void present(display &disp) const {
+    void present(display &disp) {
         disp.set_content_origin(0, 0);
         disp.set_content_area(display::FB_W, display::FB_H);
         disp.set_preserve_aspect(true);
-        disp.clear();
-        const auto &p = completed[0].tint;
-        disp.set_text_palette_rgb(p.r, p.g, p.b, p.bg, p.bg, p.bg, false, false);
+        std::fill(raster.begin(), raster.end(), 0);
         disp.set_background_warning(completed[0].warning || (weaving && completed[1].warning));
-        completed[0].draw(disp, !weaving, !latest);
-        if (weaving) completed[1].draw(disp, false, latest);
+        // All supported monitors use the monochrome DAC, including tinted CRTs.
+        constexpr bool color = false;
+        completed[0].draw(raster.data(), color, !weaving, !latest);
+        if (weaving) completed[1].draw(raster.data(), color, false, latest);
+        disp.present_gdp_raster(raster.data(), width, height, left_margin, top_margin);
     }
 };

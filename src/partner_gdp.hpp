@@ -32,6 +32,7 @@ public:
     std::string dump_terminal_text() const;
     std::string dump_avdc_text() const;
     std::string dump_raw_serial_text() const;
+    void debug_write_avdc_ir(uint8_t index, uint8_t value);
     const scn2674_t& get_avdc() const { return avdc_; }
     const ef9367_t& get_ef9367() const { return ef9367_; }
     const z80pio_t& get_gdp_pio() const { return gdp_video_pio_; }

@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Partner G · Video test screens</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--line:#30403c;--green:#a8f9bf;--amber:#ffc574;--muted:#a0b6b0}
+body{margin:0 auto;max-width:1440px;background:#0c1212;color:#edf6ee;font:15px/1.5 system-ui,sans-serif}
+header,section,.bar,nav a{display:flex;align-items:center;gap:12px}
+header,.bar{flex-wrap:wrap}
+header{padding:16px 22px;border-bottom:1px solid var(--line)}
+h1,h2,p{margin:0}
+h1{font-size:18px;flex:auto}
+h2{font-size:clamp(19px,2vw,26px);line-height:1.2}
+header b,button,a{color:var(--green)}
+header b,.label,output,dt{font:600 12px/1.5 monospace;letter-spacing:.07em;text-transform:uppercase}
+main{display:grid;grid-template-columns:285px minmax(0,1fr)}
+nav{height:calc(100dvh - 60px);position:sticky;top:0;overflow:auto;padding:0 10px 16px;border-right:1px solid var(--line)}
+.label{color:var(--muted);padding:17px 8px 8px}
+nav a{font-size:14px;color:inherit;text-decoration:none;padding:6px 8px;border-radius:5px}
+nav img{width:70px;aspect-ratio:1080/624;background:black}
+nav a:hover,button:hover{background:#23342f}
+nav [aria-current],button[aria-pressed=true]{color:var(--green);background:#1b392b;box-shadow:inset 3px 0 var(--green)}
+article{padding:18px 24px 24px;min-width:0}
+section{margin-bottom:12px}
+output,dt,footer{color:var(--muted)}
+button,select{font:inherit;background:#15211e;border:1px solid #476254;border-radius:5px;padding:5px 11px;cursor:pointer}
+#prev,.bar a{margin-left:auto}
+#stage{position:relative;aspect-ratio:1080/624;background:black;outline:1px solid var(--line);overflow:hidden}
+#stage img{width:100%;display:block}
+#overlay,#divider{position:absolute;inset:0}
+#overlay{clip-path:inset(0 calc(100% - var(--cut)) 0 0)}
+#divider{left:var(--cut);width:1px;background:var(--amber)}
+input{width:100%;margin:12px 0 0;accent-color:var(--amber)}
+.bar{margin:12px 0;font-size:14px}
+#reference{max-width:55%}
+dl{display:flex;flex-wrap:wrap;gap:8px 15px;margin:10px 0;font-family:monospace}
+dt{font-size:11px}
+dd{margin:0;font-size:15px}
+.changed{color:var(--amber)}
+#registers{border-top:1px solid var(--line);padding-top:12px}
+#registers div{flex:auto}
+footer{font-size:13px;margin-top:16px}
+#jump{display:none}
+@media(max-width:850px){
+ main{display:block}nav{display:none}#jump{display:block;width:100%;margin-bottom:12px}
+ header,article{padding:12px}section,.bar{gap:7px}#reference{max-width:65%}
+ #registers{display:grid;grid-template-columns:repeat(5,1fr)}header b{display:none}
+}
+</style>
+<header><b>ISKRA DELTA / PARTNER G</b><h1>Video test screens</h1>
+<a href="formula/formula.mp4">Formula ▶</a><a href="city/partner/city.mp4">CITY.COM ▶</a><a href="README.md">Test notes</a><a href="settings.tsv" download>Settings ↓</a></header>
+<main>
+<nav aria-label="Captures"></nav>
+<article>
+<select id="jump" aria-label="Select capture"></select>
+<section><output id="count"></output><h2 id="title"></h2>
+<button id="prev" aria-label="Previous capture">←</button><button id="next" aria-label="Next capture">→</button></section>
+<div id="stage" style="--cut:50%">
+<img id="current" alt=""><div id="overlay" hidden><img id="before" alt=""></div><div id="divider" hidden></div>
+</div>
+<input id="wipe" type="range" aria-label="Reference image width" value="50" hidden>
+<div class="bar">
+<button id="compare" aria-pressed="false">Compare</button>
+<select id="reference" aria-label="Reference on the left"></select>
+<a id="native" target="_blank" rel="noopener">Native PNG ↗</a>
+</div>
+<p id="desc"></p>
+<p id="waves" hidden><a href="waves/udg-132-waves.mp4">Watch four waves in parallax</a> · <a href="waves/WAVES.COM" download>Download WAVES.COM</a> · Reset to exit.</p>
+<p id="credit" hidden><a href="tutankhamun/TUT.COM" download>Download TUT.COM</a> · Reset to exit.
+Cropped and dithered from <a href="https://commons.wikimedia.org/wiki/File:Golden_mask_of_Tutankhamun.jpg">Thomas Clouet’s photograph</a> under <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.</p>
+<dl id="registers" aria-label="SCN2674 initialisation registers"></dl>
+<dl id="settings" aria-label="Board and monitor settings"></dl>
+<footer>Use ← → to step through the captures. Compare places the reference on the left.
+Amber marks settings that differ from the reference. Open the PNG at 100% to inspect scan lines.
+All captures come from the emulator. Experimental modes have not been verified on hardware.</footer>
+</article>
+</main>
+<script>
+const shots = [
+{"id": "terrain-512", "group": "Graphics and monitor", "title": "Triglav · 512 lines", "desc": "The EF9367 draws the terrain, sun and frame. The SCN2674 supplies the double-height title, caption and status bars.", "ref": "terrain-256", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "terrain-256", "group": "Graphics and monitor", "title": "Triglav · 256 lines", "desc": "The same terrain sampled onto 256 stored lines. Look at diagonal edges and the spacing of the wireframe.", "ref": "terrain-512", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "00", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "terrain-scroll", "group": "Graphics and monitor", "title": "Graphics scroll · +96", "desc": "Port 36h moves the existing graphics down by 96 lines. The bottom wraps to the top while the text stays put.", "ref": "terrain-512", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "60", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "8", "warn": 0},
+{"id": "terrain-adjusted", "group": "Graphics and monitor", "title": "Size and position", "desc": "The monitor moves both planes 48 pixels right and 26 up, at 86% width and 87% height.", "ref": "terrain-512", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "48 -26 86 87", "field": "4", "warn": 0},
+{"id": "terrain-green", "group": "Graphics and monitor", "title": "Green CRT", "desc": "Inspect the fine mesh and the phosphor glow along the upper edge of the sun.", "ref": "terrain-512", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green CRT", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "terrain-orange-flat", "group": "Graphics and monitor", "title": "Orange · flat", "desc": "The orange palette without CRT effects. Compare the straight edges and thin lines at the top of the frame.", "ref": "terrain-amber", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Orange (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "terrain-amber", "group": "Graphics and monitor", "title": "Orange CRT", "desc": "Compare the amber phosphor, curved edges and scan lines with the flat output.", "ref": "terrain-orange-flat", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Orange CRT", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "terrain-white-flat", "group": "Graphics and monitor", "title": "Black and white · flat", "desc": "Neutral grey levels preserve the difference between normal and highlighted text.", "ref": "terrain-white", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Black and white (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "terrain-white", "group": "Graphics and monitor", "title": "Black and white CRT", "desc": "Look for the effect of the monochrome mask and the CRT edge treatment on the same scene.", "ref": "terrain-white-flat", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Black and white CRT", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "terrain-lcd", "group": "Graphics and monitor", "title": "LCD · flat", "desc": "Dark ink on a light background. This palette reverses the luminance without adding CRT effects.", "ref": "terrain-512", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "LCD (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "page-0", "group": "Graphics and monitor", "title": "Page 0 · terrain", "desc": "AVDC display off. The EF9367 reads bank 0 while the text controller keeps clocking.", "ref": "terrain-512", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "28", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "12", "warn": 0},
+{"id": "page-1", "group": "Graphics and monitor", "title": "Page 1 · orbits", "desc": "PIO A bit 0 selects the other graphics bank. The two families of curves are already in memory.", "ref": "page-0", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "19", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "28", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "16", "warn": 0},
+{"id": "page-midfield", "group": "Graphics and monitor", "title": "Page switch during scanout", "desc": "Switch from page 0 to page 1 at AVDC line 143 in each of two fields. The top half retains the terrain.", "ref": "page-0", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "19", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "28", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "18", "warn": 0},
+{"id": "vectors", "group": "Graphics and monitor", "title": "Four line styles", "desc": "Identical vector fans drawn with EF9367 commands. From left to right, solid, dotted, dashed and dash-dot.", "ref": "vectors-xor", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "6", "warn": 0},
+{"id": "vectors-xor", "group": "Graphics and monitor", "title": "XOR over vectors", "desc": "Horizontal strokes fill the discs with XOR enabled. Where they cross an existing line the pixels go dark.", "ref": "vectors", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "1C", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "13", "warn": 0},
+{"id": "80x26", "group": "Resolution and clocks", "title": "80 × 26 · standard", "desc": "The 16 MHz clock and nine-dot cells occupy all 1080 output pixels. The numbered side rails belong to the AVDC.", "ref": "132x26", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "88x27", "group": "Resolution and clocks", "title": "88 × 27 · overscan", "desc": "The 1188-pixel text width extends 54 pixels beyond each side. Watch the missing end labels.", "ref": "88x27-fit", "ir": "D0 2F 8C 00 9A 57 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "88x27-fit", "group": "Resolution and clocks", "title": "88 × 27 · 90% size", "desc": "Reducing the monitor size reveals both ends without changing the AVDC registers.", "ref": "88x27", "ir": "D0 2F 8C 00 9A 57 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 90 90", "field": "4", "warn": 0},
+{"id": "90x20-16", "group": "Resolution and clocks", "title": "90 × 20 · 16 MHz", "desc": "Eight-dot cells. Column 10 starts at output x = 129, aligned with the vertical GDP marker.", "ref": "90x20-24", "ir": "D0 2E 9D 15 93 59 0B EA 00 30 00 00 00 00 00", "pa": "18", "pb": "44", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "90x20-24", "group": "Resolution and clocks", "title": "90 × 20 · 24 MHz", "desc": "Ten-dot cells. The spacing changes, but column 10 still starts at x = 129.", "ref": "90x20-16", "ir": "D0 2B BD 15 93 59 0B EA 00 30 00 00 00 00 00", "pa": "18", "pb": "84", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "132x26", "group": "Resolution and clocks", "title": "132 × 26 · standard", "desc": "The 24 MHz clock and eight-dot cells span 1056 pixels. The text and graphics start at x = 17.", "ref": "80x26", "ir": "D0 3E BF 05 99 83 0B EA 00 30 00 00 00 00 00", "pa": "18", "pb": "C4", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "132x27", "group": "Resolution and clocks", "title": "132 × 27 · extra row", "desc": "Reducing the vertical back porch from 14 lines to four makes room for an extra row.", "ref": "132x26", "ir": "D0 3E BF 00 9A 83 0B EA 00 30 00 00 00 00 00", "pa": "18", "pb": "C4", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "134x26", "group": "Resolution and clocks", "title": "134 × 26 · wider", "desc": "The shorter horizontal sync pulse moves the first text dot to x = 1. All 134 cells fit.", "ref": "132x26", "ir": "D0 42 B7 05 99 85 0B EA 00 30 00 00 00 00 00", "pa": "18", "pb": "C4", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "134x27", "group": "Resolution and clocks", "title": "134 × 27 · wider and taller", "desc": "Two more columns and one more row with the standard eight-dot cells. The graphics frame stays fixed.", "ref": "132x26", "ir": "D0 42 B7 00 9A 85 0B EA 00 30 00 00 00 00 00", "pa": "18", "pb": "C4", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "135x26", "group": "Resolution and clocks", "title": "135 × 26 · edge limit", "desc": "The text starts at x = 1 and spans 1080 pixels. The last dot period falls outside the aperture.", "ref": "134x26", "ir": "D0 42 B7 05 99 86 0B EA 00 30 00 00 00 00 00", "pa": "18", "pb": "C4", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "140x26", "group": "Resolution and clocks", "title": "140 × 26 · overscan", "desc": "The text extends from x = −15 to 1104. Both ends are clipped at the default monitor size.", "ref": "140x26-fit", "ir": "D0 3E BE 05 99 8B 0B EA 00 30 00 00 00 00 00", "pa": "18", "pb": "C4", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "140x26-fit", "group": "Resolution and clocks", "title": "140 × 26 · 90% size", "desc": "All 140 columns now fit. The graphics and text shrink together, including the resolution target.", "ref": "140x26", "ir": "D0 3E BE 05 99 8B 0B EA 00 30 00 00 00 00 00", "pa": "18", "pb": "C4", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 90 90", "field": "4", "warn": 0},
+{"id": "80x26-porch", "group": "Porches and interlace", "title": "80 columns · shifted", "desc": "IR2 = 8E and IR3 = 23. The text moves 54 pixels right and eight up. The graphics grid stays fixed.", "ref": "80x26", "ir": "D0 2F 8E 23 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "8", "warn": 0},
+{"id": "132x26-porch", "group": "Porches and interlace", "title": "132 columns · shifted", "desc": "IR2 = BE and IR3 = 23. The text moves 32 pixels left and eight up.", "ref": "132x26", "ir": "D0 3E BE 23 99 83 0B EA 00 30 00 00 00 00 00", "pa": "18", "pb": "C4", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "17", "warn": 0},
+{"id": "linear", "group": "Porches and interlace", "title": "Linear addressing", "desc": "The text bars sit between the EF markers. Sequential memory starts at 0040h with no row table.", "ref": "linear-porch", "ir": "D0 2F 0D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "linear-porch", "group": "Porches and interlace", "title": "Linear · shifted", "desc": "An extra four character clocks of back porch separate the bars from their reference marks.", "ref": "linear", "ir": "D0 2F 0E 23 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "8", "warn": 0},
+{"id": "missed-sync", "group": "Porches and interlace", "title": "Missed sync window", "desc": "IR3 = 43 extends the front porch. The AVDC waits for the next lock pulse and skips a graphics field even though IR1 interlace is off.", "ref": "linear-porch", "ir": "D0 2F 0E 43 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "12", "warn": 0},
+{"id": "132x24-12", "group": "Porches and interlace", "title": "132 columns · 12 lines", "desc": "IR0 = D8 and IR1 = 3E. All 24 rows fit. The graphics rulers have one tick per text row.", "ref": "132x24-12-interlace", "ir": "D8 3E BF 04 97 83 0B EA 00 30 00 00 00 00 00", "pa": "18", "pb": "C4", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "132x24-12-interlace", "group": "Porches and interlace", "title": "132 columns · 12 → 24 lines", "desc": "Only IR1 bit 7 changes. Each text row now spans two ruler ticks. Twelve full rows and part of row 13 fit. Open the PNG at 100% to see alternating dark lines.", "ref": "132x24-12", "ir": "D8 BE BF 04 97 83 0B EA 00 30 00 00 00 00 00", "pa": "18", "pb": "C4", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "8", "warn": 0},
+{"id": "interlace-a", "group": "Porches and interlace", "title": "80 columns · field A", "desc": "IR1 = AF. Eleven scans now occupy 22 field lines. The lower text runs off the screen while the graphics frame stays in place.", "ref": "character-sizes", "ir": "D0 AF 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "8", "warn": 0},
+{"id": "interlace-b", "group": "Porches and interlace", "title": "80 columns · field B", "desc": "One field later the illuminated text lines switch parity. Compare at native size.", "ref": "interlace-a", "ir": "D0 AF 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "9", "warn": 0},
+{"id": "132-interlace-a", "group": "Porches and interlace", "title": "132 columns · field A", "desc": "IR1 = BE. Compare the numbered rows with 132 × 26. Each text row occupies twice the height against the same graphics target.", "ref": "132x26", "ir": "D0 BE BF 05 99 83 0B EA 00 30 00 00 00 00 00", "pa": "18", "pb": "C4", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "8", "warn": 0},
+{"id": "132-interlace-b", "group": "Porches and interlace", "title": "132 columns · field B", "desc": "A consecutive field of the same 132-column card. The EF star remains steady.", "ref": "132-interlace-a", "ir": "D0 BE BF 05 99 83 0B EA 00 30 00 00 00 00 00", "pa": "18", "pb": "C4", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "9", "warn": 0},
+{"id": "tutankhamun", "group": "User-defined characters", "title": "Tutankhamun · orange", "desc": "The Z80 draws the mask in 112 × 36 text cells using all 128 UDGs. Look at the highlights around the eyes and the darker stripes in the headdress.", "ref": "tutankhamun-crt", "ir": "38 2A 67 04 A3 6F 07 E7 00 30 00 00 00 00 00", "pa": "18", "pb": "C4", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Orange (Flat)", "geo": "0 0 100 100", "field": "13", "warn": 0},
+{"id": "tutankhamun-crt", "group": "User-defined characters", "title": "Tutankhamun · orange CRT", "desc": "Compare the orange CRT with flat orange. The phosphor glow blends the dither dots across the cheeks. The character data stays the same.", "ref": "tutankhamun", "ir": "38 2A 67 04 A3 6F 07 E7 00 30 00 00 00 00 00", "pa": "18", "pb": "C4", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Orange CRT", "geo": "0 0 100 100", "field": "13", "warn": 0},
+{"id": "tutankhamun-green", "group": "User-defined characters", "title": "Tutankhamun · green", "desc": "Compare the four green shades with flat orange. The character codes, attributes and dot stretch stay the same.", "ref": "tutankhamun", "ir": "38 2A 67 04 A3 6F 07 E7 00 30 00 00 00 00 00", "pa": "18", "pb": "C4", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "13", "warn": 0},
+{"id": "tutankhamun-green-crt", "group": "User-defined characters", "title": "Tutankhamun · green CRT", "desc": "Compare the highlights on the nose and the stripes in the headdress with flat green to see how the CRT shader blends adjacent dots.", "ref": "tutankhamun-green", "ir": "38 2A 67 04 A3 6F 07 E7 00 30 00 00 00 00 00", "pa": "18", "pb": "C4", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green CRT", "geo": "0 0 100 100", "field": "13", "warn": 0},
+{"id": "tutankhamun-bw", "group": "User-defined characters", "title": "Tutankhamun · B&W", "desc": "At native size, inspect how normal, bright and reverse video produce four luminance levels. Each pair of horizontal dots comes from a single stretched UDG bit.", "ref": "tutankhamun", "ir": "38 2A 67 04 A3 6F 07 E7 00 30 00 00 00 00 00", "pa": "18", "pb": "C4", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Black and white (Flat)", "geo": "0 0 100 100", "field": "13", "warn": 0},
+{"id": "udg-80-off", "group": "User-defined characters", "title": "80 columns · stretch off", "desc": "PIO B = 64h. In a nine-dot cell, UDG byte 01h lights dots 1, 2 and 9. The bright strip repeats the same RAM slots using character codes with bit 7 set.", "ref": "udg-80-on", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "64", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "udg-80-on", "group": "User-defined characters", "title": "80 columns · stretch on", "desc": "PIO B = 65h. The ROM alphabet thickens. The UDG stripes, icons and wave tiles keep the same widths because each RAM dot already extends one dot to the right.", "ref": "udg-80-off", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "8", "warn": 0},
+{"id": "udg-80-8dot", "group": "User-defined characters", "title": "80 columns · 8 dots, original porches", "desc": "PIO B changes from 65h to 45h. The 49h arrow stroke now reads 11011011. The original porches put the first text dot 39 output pixels beyond the left edge.", "ref": "udg-80-on", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "45", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "8", "warn": 0},
+{"id": "udg-80-8dot-on", "group": "User-defined characters", "title": "80 columns · 8 dots, stretch on", "desc": "PIO B = 45h. IR1 = 33h and IR2 = 8Fh bring all 80 columns into view. The 960-pixel text area starts at x = 57. Check the arrows and the wave tile seams.", "ref": "udg-80-8dot", "ir": "D0 33 8F 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "45", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "12", "warn": 0},
+{"id": "udg-80-8dot-off", "group": "User-defined characters", "title": "80 columns · 8 dots, stretch off", "desc": "PIO B = 44h. Compare the ROM alphabet with 45h. The UDG arrows stay symmetric and the stripes stay the same width.", "ref": "udg-80-8dot-on", "ir": "D0 33 8F 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "44", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "16", "warn": 0},
+{"id": "udg-132-off", "group": "User-defined characters", "title": "132 columns · stretch off", "desc": "PIO B = C4h. Eight dots per cell. Read the stripe patterns from left to right. Byte 11h gives 11001100 and byte 55h gives a solid bar.", "ref": "udg-132-on", "ir": "D0 3E BF 05 99 83 0B EA 00 30 00 00 00 00 00", "pa": "18", "pb": "C4", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "udg-132-on", "group": "User-defined characters", "title": "132 columns · stretch on", "desc": "PIO B = C5h. The ROM strokes widen. Compare the gaps in the 09h stripe and the seams between wave tiles. Both should be unchanged.", "ref": "udg-132-off", "ir": "D0 3E BF 05 99 83 0B EA 00 30 00 00 00 00 00", "pa": "18", "pb": "C5", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "8", "warn": 0},
+{"id": "udg-solid", "group": "User-defined characters", "title": "Spectrum · filled tiles", "desc": "A synthetic 48-band meter built from text cells. The two halves of each bar use codes 7Fh and FFh. Both select slot 127 at 27F0h.", "ref": "udg-outline", "ir": "D0 3E BF 05 99 83 0B EA 00 30 00 00 00 00 00", "pa": "18", "pb": "C4", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "udg-outline", "group": "User-defined characters", "title": "Spectrum · redefined tiles", "desc": "Only the middle seven scan bytes in slot 127 change from 55h to 41h. Every bar becomes hollow. The screen cells, peak markers and labels stay the same.", "ref": "udg-solid", "ir": "D0 3E BF 05 99 83 0B EA 00 30 00 00 00 00 00", "pa": "18", "pb": "C4", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "8", "warn": 0},
+{"id": "character-sizes", "group": "Characters and attributes", "title": "Character sizes and tiles", "desc": "Row-table bits select normal, double-width and double-height text. The lower traces use eight custom glyphs in character RAM.", "ref": "stretch-off", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "stretch-off", "group": "Characters and attributes", "title": "Dot stretch off", "desc": "PIO B changes from 65h to 64h. Compare the width of the ROM strokes with the custom tiles below.", "ref": "character-sizes", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "64", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "13", "warn": 0},
+{"id": "attribute-mix", "group": "Characters and attributes", "title": "Text over graphics", "desc": "Read each attribute across black, filled and striped backgrounds. Regular text disappears on regular graphics. Reverse video reveals the two-bit OR.", "ref": "attribute-clash", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "attribute-clash", "group": "Characters and attributes", "title": "Reserved attribute warning", "desc": "A single space has attribute 40h. The monitor marks black areas dark red to flag the invalid monochrome attribute.", "ref": "attribute-mix", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "8", "warn": 1},
+{"id": "cursor-on", "group": "Characters and attributes", "title": "Cursor · visible", "desc": "A three-line cursor follows the command. The right column uses character blink.", "ref": "cursor-off", "ir": "D0 2F 8D 05 99 4F 8A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "06AB", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "cursor-off", "group": "Characters and attributes", "title": "Cursor · hidden", "desc": "Sixteen fields later the cursor disappears. The character blink phase has not changed yet.", "ref": "cursor-on", "ir": "D0 2F 8D 05 99 4F 8A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "06AB", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "20", "warn": 0},
+{"id": "blink-dim", "group": "Characters and attributes", "title": "Character blink · dim", "desc": "At field 68 the right column has changed intensity. The left column is the steady reference.", "ref": "cursor-on", "ir": "D0 2F 8D 05 99 4F 8A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "06AB", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "68", "warn": 0},
+{"id": "avdc-bitmap", "group": "Characters and attributes", "title": "Bitmap video", "desc": "The AVDC reads a new byte for each group of eight dots on every scan line. The two interference sources use 720 × 180 bits. The outer frame is GDP video.", "ref": "page-0", "ir": "40 2E 1D 1E 93 59 0B EA 00 F0 00 00 00 00 00", "pa": "18", "pb": "44", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2F", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "split-repeat", "group": "Splits and scrolling", "title": "Two automatic splits", "desc": "SPL1 selects 0500h at row 7. SPL2 reloads it after row 14. The two graphs share the same eight rows of memory.", "ref": "scroll-1", "ir": "50 2F 0D 05 99 4F 0A EA 00 30 00 00 07 0E 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "C500", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "scroll-1", "group": "Splits and scrolling", "title": "Scroll · 1 line", "desc": "IR12 = 86 and IR13 = 92 define the scrolling region. The first source row has lost one line.", "ref": "scroll-10", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 86 92 01", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "scroll-6", "group": "Splits and scrolling", "title": "Scroll · 6 lines", "desc": "The top and bottom partial rows share one character height. The header and footer hold still.", "ref": "scroll-1", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 86 92 06", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "8", "warn": 0},
+{"id": "scroll-10", "group": "Splits and scrolling", "title": "Scroll · 10 lines", "desc": "The incoming bottom row is almost complete. The top row has one scan line left.", "ref": "scroll-1", "ir": "D0 2F 8D 05 99 4F 0A EA 00 30 00 00 86 92 0A", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "12", "warn": 0},
+{"id": "buffer-0", "group": "Buffer modes", "title": "Independent", "desc": "The harness clears the right test cells just after their first scan. Later scans see blanks. The left column is untouched.", "ref": "buffer-3", "ir": "D0 2F 0D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "buffer-1", "group": "Buffer modes", "title": "Transparent", "desc": "The same direct VRAM changes with transparent mode selected. Without a processor bus request the output matches independent mode.", "ref": "buffer-3", "ir": "D1 2F 0D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "buffer-2", "group": "Buffer modes", "title": "Shared", "desc": "No external PBREQ is supplied. The memory changes are visible immediately on following scans.", "ref": "buffer-3", "ir": "D2 2F 0D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0},
+{"id": "buffer-3", "group": "Buffer modes", "title": "Row buffer", "desc": "The first scan copies character and attribute bytes to row RAM. All eleven scans retain the bars despite the memory changes.", "ref": "buffer-0", "ir": "D3 2F 0D 05 99 4F 0A EA 00 30 00 00 00 00 00", "pa": "18", "pb": "65", "scroll": "00", "s1": "0040", "s2": "0000", "cmd": "2D", "cur": "", "monitor": "Green (Flat)", "geo": "0 0 100 100", "field": "4", "warn": 0}
+]
+const el = id => document.getElementById(id)
+const nav = document.querySelector('nav')
+const links = []
+const reference = el('reference')
+const jump = el('jump')
+let index, comparing = false
+for (const shot of shots) {
+  if (!jump.lastChild || jump.lastChild.label !== shot.group) {
+    const heading = document.createElement('div')
+    heading.className = 'label'
+    heading.textContent = shot.group
+    nav.append(heading)
+    for (const select of [jump, reference]) {
+      const group = document.createElement('optgroup')
+      group.label = shot.group
+      select.append(group)
+    }
+  }
+  for (const select of [jump, reference]) select.lastChild.append(new Option(shot.title, shot.id))
+  const link = document.createElement('a')
+  const thumb = new Image()
+  thumb.alt = ''
+  thumb.src = shot.id + '.png'
+  link.href = '#' + shot.id
+  link.append(thumb, shot.title)
+  nav.append(link)
+  links.push(link)
+}
+function settings(shot) {
+  const pb = parseInt(shot.pb, 16)
+  const [x,y,w,h] = shot.geo.split(' ')
+  return {
+    'PIO A':shot.pa, 'PIO B':shot.pb, 'Scroll':shot.scroll, 'SSR1':shot.s1, 'SSR2':shot.s2,
+    'Display':shot.cmd, 'Cursor':shot.cur || '—', 'Clock':(pb & 128 ? 24 : 16) + ' MHz',
+    'Cell':[10,7,8,9][(pb >> 5) & 3] + ' dots', 'Monitor':shot.monitor,
+    'Position':x + ', ' + y, 'Size':w + '% × ' + h + '%', 'Field':shot.field,
+    'Attr warn':shot.warn ? 'Yes' : 'No'
+  }
+}
+function values(id, current, other) {
+  el(id).replaceChildren()
+  for (const [key, value] of Object.entries(current)) {
+    const item = document.createElement('div')
+    const term = document.createElement('dt')
+    const definition = document.createElement('dd')
+    term.textContent = id === 'registers' ? 'IR' + key.padStart(2, '0') : key
+    definition.textContent = value
+    if (value !== other[key]) {
+      definition.className = 'changed'
+      definition.title = 'Reference = ' + other[key]
+    }
+    item.append(term, definition)
+    el(id).append(item)
+  }
+}
+function compare() {
+  const shot = shots[index]
+  const ref = shots[reference.selectedIndex]
+  el('credit').hidden = !shot.id.startsWith('tutankhamun') && !(comparing && ref.id.startsWith('tutankhamun'))
+  el('before').src = ref.id + '.png'
+  el('before').alt = ref.title
+  for (const id of ['overlay','divider','wipe']) el(id).hidden = !comparing
+  el('compare').setAttribute('aria-pressed', comparing)
+  values('registers', shot.ir.split(' '), ref.ir.split(' '))
+  values('settings', settings(shot), settings(ref))
+}
+function show() {
+  if (index !== undefined) links[index].removeAttribute('aria-current')
+  index = Math.max(0, shots.findIndex(s => s.id === location.hash.slice(1)))
+  const shot = shots[index]
+  jump.value = shot.id
+  reference.value = shot.ref
+  links[index].setAttribute('aria-current','page')
+  const top = links[index].offsetTop
+  if (top < nav.scrollTop || top + links[index].offsetHeight > nav.scrollTop + nav.clientHeight)
+    nav.scrollTop = top - nav.clientHeight / 2
+  el('count').textContent = (index + 1) + '/' + shots.length
+  el('title').textContent = shot.title
+  el('desc').textContent = shot.desc
+  el('waves').hidden = shot.id !== 'udg-132-off'
+  el('current').alt = shot.title
+  el('native').href = el('current').src = shot.id + '.png'
+  compare()
+}
+const step = n => location.hash = shots[(index + n + shots.length) % shots.length].id
+el('prev').onclick = () => step(-1)
+el('next').onclick = () => step(1)
+jump.onchange = () => location.hash = jump.value
+el('compare').onclick = () => { comparing = !comparing; compare() }
+reference.onchange = () => { comparing = true; compare() }
+el('wipe').oninput = e => el('stage').style.setProperty('--cut', e.target.value + '%')
+window.onhashchange = show
+window.onkeydown = e => {
+  if (e.target.matches('input,select') || e.altKey || e.ctrlKey || e.metaKey) return
+  if (e.key === 'ArrowLeft') step(-1)
+  if (e.key === 'ArrowRight') step(1)
+}
+show()
+</script>
+</html>

@@ -46,8 +46,8 @@ team Slack (channel `idp-udg-spec`, 2021-10-26, with the bit tests of
    Appendix D), which the firmware always sets for 80 columns; on a UDG it
    applies whatever that bit says, and only once.
 3. In nine-dot mode (normally 80 columns) the ninth column repeats the first,
-   leftmost dot (bit 0). In 132-column mode (eight dots) there is no ninth
-   column.
+   leftmost dot (bit 0). Eight-dot cells omit that repeat at both 80 and
+   132 columns.
 
 ```text
 data 00010001 (11h), eight dots:  11001100
@@ -83,6 +83,40 @@ Attribute bit 3 (`08h`) is not another UDG-select bit. The user manual
 (Appendix D) calls it "protect"; it does not affect the display. Dot stretch
 for ROM characters is port 32h bit 0. (An earlier note had attribute bit 3
 driving the CMAC `DOTS` input; the manual supersedes it.)
+
+## Text-mode test screens
+
+Open the [comparison viewer](../../screenshots/index.html#udg-80-off)
+locally and choose **Compare**. The two captures in each pair use the same
+screen and glyph memory.
+
+| Text mode | PIO B bit 0 clear | PIO B bit 0 set | UDG byte 11h |
+| --- | --- | --- | --- |
+| 80 columns, 9 dots | [64h](../../screenshots/udg-80-off.png) | [65h](../../screenshots/udg-80-on.png) | `110011001` |
+| 80 columns, 8 dots | [44h](../../screenshots/udg-80-8dot-off.png) | [45h](../../screenshots/udg-80-8dot-on.png) | `11001100` |
+| 132 columns, 8 dots | [C4h](../../screenshots/udg-132-off.png) | [C5h](../../screenshots/udg-132-on.png) | `11001100` |
+
+In the standard 80-column setup, clear bit 5 of PIO B (port 32h) to go
+from 65h to 45h. This keeps the 16 MHz clock and dot stretch enabled.
+The arrow's 49h scan changes from `110110111` to `11011011`, restoring
+symmetry without editing the glyph.
+
+With [the original timing](../../screenshots/udg-80-8dot.png), the emulator
+clips 39 pixels on the left. To reproduce the eight-dot examples in the
+table, open **View → SCN2674 AVDC**, capture settings, select **8 dots**
+and change IR01 from 2Fh to 33h and IR02 from 8Dh to 8Fh. The extra back
+porch moves the text 96 pixels right. The longer line period preserves the
+front porch. All 80 columns fit from x = 57 through x = 1016.
+
+The ROM alphabet widens when bit 0 is set. The eight UDG patterns, the
+icons with different attributes and the wave tiles should stay identical.
+The bright strip uses codes A1h–A8h to select the same slots as 21h–28h.
+
+The [filled](../../screenshots/udg-solid.png) and
+[outlined](../../screenshots/udg-outline.png) meters demonstrate a live
+glyph change. Codes 7Fh and FFh share the last slot. Writing 41h in place
+of 55h at 27F1h–27F7h changes every tile using that slot without rewriting
+the screen cells.
 
 ## Ports and commands
 

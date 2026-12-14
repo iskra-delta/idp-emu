@@ -313,7 +313,7 @@ std::string trim_terminal_text(const std::string &input)
 idp_mcp_server::idp_mcp_server(partner &machine, std::string model)
     : machine_(machine), model_(std::move(model))
 {
-    framebuffer_.set_phosphor_type(display::phosphor_type::flat);
+    framebuffer_.set_monitor_type(monitor_type::flat);
     framebuffer_.load_font("");
 }
 
@@ -626,7 +626,7 @@ json idp_mcp_server::run_machine(uint64_t tick_limit,
 idp_mcp_server::captured_screen idp_mcp_server::capture_screen(
     int scale, bool include_border)
 {
-    framebuffer_.set_phosphor_type(display::phosphor_type::flat);
+    framebuffer_.set_monitor_type(monitor_type::flat);
     if (auto *crt = dynamic_cast<partner_crt *>(&machine_))
         crt->render_to(framebuffer_);
     else if (auto *gdp = dynamic_cast<partner_gdp *>(&machine_))

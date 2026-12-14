@@ -121,7 +121,11 @@ The generated file is intentionally readable and editable:
     "scanline_strength": 1.0,
     "mask_strength": 1.0,
     "vignette": 1.0,
-    "persistence": 0.78
+    "persistence": 0.78,
+    "horizontal_position": 0,
+    "vertical_position": 0,
+    "horizontal_size": 100,
+    "vertical_size": 100
   },
   "sio": {
     "2": { "device": "internal_squid", "data_port": 6601,
@@ -146,6 +150,17 @@ types are `none`, `st506`, `st412`, and `st225`. SIO devices are `none`,
 configuration, which permits small hand-written override files.
 The top-level `terminal` field is present only for Partner P/CRT profiles.
 Partner G/GDP uses `partner_cpm_cmos.terminal` instead.
+
+Set `monitor.type` to `flat` (green, the default), `orange_flat`, `bw_flat`
+or `lcd` for direct output. The LCD palette uses dark text on a light
+background. The `green_crt`, `orange_crt` and `bw_crt` presets share one CRT
+shader. With `IDP_EMU_NO_SHADER=1` each CRT preset uses its matching flat
+colour. Brightness and contrast apply to every mode.
+
+On Partner G, monitor position is in output pixels. Positive values move
+the picture right and down. The ranges are ±540 horizontally and ±312
+vertically. Each size is a percentage from 50 to 150, centred on the
+1080 × 624 viewing area. The geometry applies to text and graphics together.
 
 `partner_cpm_cmos` is supported only by the original Partner CP/M firmware.
 Terminal values are `ansi`, `partner`, and `vt52`; language values are

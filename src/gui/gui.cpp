@@ -45,31 +45,6 @@
 
 namespace {
 
-display::phosphor_type display_type_for(monitor_type type)
-{
-    switch (type) {
-    case monitor_type::flat: return display::phosphor_type::flat;
-    case monitor_type::green_crt: return display::phosphor_type::green;
-    case monitor_type::orange_crt: return display::phosphor_type::orange;
-    case monitor_type::bw_crt: return display::phosphor_type::retro_cool;
-    case monitor_type::lcd: return display::phosphor_type::lcd;
-    }
-    return display::phosphor_type::flat;
-}
-
-monitor_type monitor_type_for(display::phosphor_type type)
-{
-    switch (type) {
-    case display::phosphor_type::green:
-    case display::phosphor_type::color: return monitor_type::green_crt;
-    case display::phosphor_type::orange: return monitor_type::orange_crt;
-    case display::phosphor_type::retro_cool: return monitor_type::bw_crt;
-    case display::phosphor_type::lcd: return monitor_type::lcd;
-    case display::phosphor_type::flat: return monitor_type::flat;
-    }
-    return monitor_type::flat;
-}
-
 const char *configuration_sio_label(partner::sio_device_kind kind)
 {
     switch (kind) {
@@ -991,6 +966,7 @@ void gui::render_remote_debugger_dialog()
 void gui::set_machine_configuration(const machine_configuration &configuration,
                                     const std::filesystem::path &path)
 {
+    avdc_editor_ = {};
     current_machine_configuration_ = configuration;
     edited_machine_configuration_ = configuration;
     machine_configuration_path_ = path;
@@ -1014,11 +990,12 @@ void gui::machine_configuration_restarted(const machine_configuration &configura
     covox_audio_timeline_active_ = false;
     if (audio_device_ != 0)
         SDL_ClearQueuedAudio(audio_device_);
+    avdc_editor_ = {};
     current_machine_configuration_ = configuration;
     edited_machine_configuration_ = configuration;
     terminal_profile_ = configuration.model == machine_model::gdp
         ? terminal_profile::vt100_ansi : configuration.terminal;
-    display_.set_phosphor_type(display_type_for(configuration.monitor.type));
+    display_.set_monitor_type(configuration.monitor.type);
     display_.set_monitor_brightness(configuration.monitor.brightness);
     display_.set_monitor_contrast(configuration.monitor.contrast);
     display_.set_monitor_bloom(configuration.monitor.bloom);
@@ -1026,6 +1003,7 @@ void gui::machine_configuration_restarted(const machine_configuration &configura
     display_.set_monitor_mask_strength(configuration.monitor.mask_strength);
     display_.set_monitor_vignette(configuration.monitor.vignette);
     display_.set_monitor_persistence(configuration.monitor.persistence);
+    display_.set_monitor_geometry(configuration.monitor.geometry);
     machine_configuration_error_.clear();
 }
 
@@ -1069,7 +1047,7 @@ machine_configuration gui::snapshot_machine_configuration(partner &emu) const
     for (std::size_t i = 0; i < snapshot.pio.size(); ++i)
         snapshot.pio[i] = emu.get_pio_device_config(
             static_cast<partner::pio_port_id>(i));
-    snapshot.monitor.type = monitor_type_for(display_.get_phosphor_type());
+    snapshot.monitor.type = display_.get_monitor_type();
     snapshot.monitor.brightness = display_.get_monitor_brightness();
     snapshot.monitor.contrast = display_.get_monitor_contrast();
     snapshot.monitor.bloom = display_.get_monitor_bloom();
@@ -1077,6 +1055,7 @@ machine_configuration gui::snapshot_machine_configuration(partner &emu) const
     snapshot.monitor.mask_strength = display_.get_monitor_mask_strength();
     snapshot.monitor.vignette = display_.get_monitor_vignette();
     snapshot.monitor.persistence = display_.get_monitor_persistence();
+    snapshot.monitor.geometry = display_.get_monitor_geometry();
     if (!configuration_uses_partos(snapshot)) {
         std::string cmos_error;
         partner_cpm_cmos_configuration current_cmos = snapshot.partner_cpm_cmos;
@@ -1211,17 +1190,18 @@ void gui::render_machine_configuration_dialog(partner &emu)
     }
 
     if (ImGui::CollapsingHeader("Monitor", ImGuiTreeNodeFlags_DefaultOpen)) {
-        const char *monitor_types[] = {"Flat", "Green CRT", "Orange CRT", "BW CRT", "LCD"};
-        int type = static_cast<int>(cfg.monitor.type);
-        if (ImGui::Combo("Monitor type", &type, monitor_types, 5))
-            cfg.monitor.type = static_cast<monitor_type>(type);
+        panels::select_monitor_type(cfg.monitor.type);
         ImGui::SliderFloat("Brightness", &cfg.monitor.brightness, 0.35f, 2.20f, "%.2f");
         ImGui::SliderFloat("Contrast", &cfg.monitor.contrast, 0.40f, 2.30f, "%.2f");
+        ImGui::BeginDisabled(!is_crt(cfg.monitor.type));
         ImGui::SliderFloat("Bloom", &cfg.monitor.bloom, 0.00f, 2.40f, "%.2f");
         ImGui::SliderFloat("Scanlines", &cfg.monitor.scanline_strength, 0.00f, 1.60f, "%.2f");
         ImGui::SliderFloat("Mask", &cfg.monitor.mask_strength, 0.00f, 1.60f, "%.2f");
         ImGui::SliderFloat("Vignette", &cfg.monitor.vignette, 0.00f, 1.60f, "%.2f");
         ImGui::SliderFloat("Persistence", &cfg.monitor.persistence, 0.20f, 1.15f, "%.2f");
+        ImGui::EndDisabled();
+        if (cfg.model == machine_model::gdp)
+            panels::render_geometry(cfg.monitor.geometry);
     }
 
     if (ImGui::CollapsingHeader("SIO", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -1606,15 +1586,12 @@ bool gui::process_events(partner &emu, bool &paused, dbg_action &action)
     }
     const int raster_width = std::max(1, display_.content_width());
     const int raster_height = std::max(1, display_.content_height());
-    // The GDP monitor includes the text overscan surrounding its centered
-    // 1024x512 EF9367 graphics plane. Alto calibrates its serial mouse to
-    // that graphics plane, not to the complete 1080x624 monitor raster.
+    // Alto calibrates its serial mouse to the graphics plane. Undo the
+    // monitor adjustment before subtracting the measured EF video origin.
     const int mouse_width = gdp_keyboard_model
         ? std::min(1024, raster_width) : raster_width;
     const int mouse_height = gdp_keyboard_model
         ? std::min(512, raster_height) : raster_height;
-    const int mouse_offset_x = (raster_width - mouse_width) / 2;
-    const int mouse_offset_y = (raster_height - mouse_height) / 2;
     const auto map_display_mouse = [&](int window_x, int window_y,
                                        int &guest_x, int &guest_y) -> bool {
         int win_x = 0;
@@ -1642,8 +1619,17 @@ bool gui::process_events(partner &emu, bool &paused, dbg_action &action)
                 ((float)screen_y - display_viewport_.y0) *
                 (float)raster_height / viewport_height),
             0, raster_height - 1);
-        guest_x = std::clamp(raster_x - mouse_offset_x, 0, mouse_width - 1);
-        guest_y = std::clamp(raster_y - mouse_offset_y, 0, mouse_height - 1);
+        if (gdp_keyboard) {
+            const auto geometry = display_.get_monitor_geometry();
+            const auto plane = gdp_keyboard->get_graphics_window();
+            guest_x = std::clamp(int(std::lround(geometry.source_x(raster_x))) - plane.x,
+                                 0, mouse_width - 1);
+            guest_y = std::clamp(int(std::lround(geometry.source_y(raster_y))) - plane.y,
+                                 0, mouse_height - 1);
+        } else {
+            guest_x = raster_x;
+            guest_y = raster_y;
+        }
         return true;
     };
     const auto release_mouse_buttons = [&]() {
@@ -2306,7 +2292,7 @@ void gui::render_panels(partner &emu, bool &paused, dbg_action &action)
         panels::render_devices(emu, &show_devices_);
 
     if (show_monitor_)
-        panels::render_monitor(display_, &show_monitor_);
+        panels::render_monitor(display_, gdp_keyboard_model, &show_monitor_);
 
     render_file_dialog(emu);
     render_file_operation_error();
@@ -2320,7 +2306,7 @@ void gui::render_panels(partner &emu, bool &paused, dbg_action &action)
         panels::render_rtc(emu, &show_rtc_);
 
     if (show_scn2674_)
-        panels::render_scn2674(emu, &show_scn2674_);
+        panels::render_scn2674(emu, avdc_editor_, paused, &show_scn2674_);
 
     if (show_ef9367_)
         panels::render_ef9367(emu, &show_ef9367_);

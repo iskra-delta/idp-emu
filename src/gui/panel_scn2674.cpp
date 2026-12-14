@@ -2,23 +2,96 @@
 #include "../partner.hpp"
 #include "../partner_gdp.hpp"
 #include <imgui.h>
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 
 namespace {
 
-void draw_ir_row(const scn2674_t &avdc, int base, int count)
+void draw_editor(partner_gdp &gdp, panels::avdc_editor &editor, bool paused)
 {
-    for (int i = 0; i < count; i++)
-    {
-        const int idx = base + i;
-        ImGui::Text("%X:%02X", idx, avdc.ir[idx & 0x0F]);
-        if (i != count - 1)
-            ImGui::SameLine();
+    const auto &a = gdp.get_avdc();
+    const uint8_t pio = gdp.get_gdp_pio_port_b();
+    if (ImGui::Button("Capture settings") || !editor.captured) {
+        std::copy_n(a.ir, editor.saved.size(), editor.saved.begin());
+        editor.clock_bits = pio & 0xE0;
+        editor.captured = true;
     }
+    ImGui::SameLine();
+    if (ImGui::Button("Restore")) {
+        for (uint8_t i = 0; i < editor.saved.size(); ++i)
+            if (a.ir[i] != editor.saved[i]) gdp.debug_write_avdc_ir(i, editor.saved[i]);
+        if ((pio & 0xE0) != editor.clock_bits)
+            gdp.write_debug_io(0x32, (pio & 0x1F) | editor.clock_bits);
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("Hex + Enter to write");
+    if (paused) ImGui::TextDisabled("Paused. Resume to scan the edited picture.");
+
+    static constexpr const char *names[] = {
+        "Line count, sync and buffer mode", "Interlace and equalizing constant",
+        "Row table, horizontal sync and back porch", "Vertical front and back porches",
+        "Blink and rows per screen", "Characters per row", "Cursor first and last lines",
+        "Vertical sync, cursor blink and underline", "Display buffer start, low byte",
+        "Display buffer limits", "Display pointer, low byte", "Scroll reset and display pointer",
+        "Scroll start and split 1", "Scroll end and split 2", "Double modes and scroll offset"
+    };
+    const float unit = ImGui::GetFontSize();
+    for (uint8_t i = 0; i < 15; ++i) {
+        if (i % 3) ImGui::SameLine((i % 3) * 11.5f * unit);
+        ImGui::PushID(int(i));
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("IR%02u", unsigned(i));
+        ImGui::SetItemTooltip("%s", names[i]);
+        ImGui::SameLine();
+        char hex[3];
+        std::snprintf(hex, sizeof(hex), "%02X", unsigned(a.ir[i]));
+        ImGui::SetNextItemWidth(3.1f * unit);
+        if (ImGui::InputText("##byte", hex, sizeof(hex),
+                             ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsUppercase |
+                             ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_EnterReturnsTrue)
+            && hex[0])
+            gdp.debug_write_avdc_ir(i, uint8_t(std::strtoul(hex, nullptr, 16)));
+        ImGui::SetItemTooltip("%s\nCaptured %02X", names[i], unsigned(editor.saved[i]));
+        ImGui::SameLine();
+        if (ImGui::SmallButton("-")) gdp.debug_write_avdc_ir(i, uint8_t(a.ir[i] - 1));
+        ImGui::SameLine();
+        if (ImGui::SmallButton("+")) gdp.debug_write_avdc_ir(i, uint8_t(a.ir[i] + 1));
+        ImGui::PopID();
+    }
+
+    int clock = pio >> 7, divider = (pio >> 5) & 3;
+    const char *clocks[] = {"16 MHz", "24 MHz"};
+    const char *widths[] = {"10 dots", "7 dots", "8 dots", "9 dots"};
+    ImGui::SetNextItemWidth(7 * unit);
+    const bool clock_changed = ImGui::Combo("DCLK", &clock, clocks, 2);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(7 * unit);
+    const bool divider_changed = ImGui::Combo("Cell", &divider, widths, 4);
+    ImGui::SameLine();
+    ImGui::Text("PIO B %02X", unsigned(pio));
+    if (clock_changed || divider_changed)
+        gdp.write_debug_io(0x32, (pio & 0x1F) | (clock << 7) | (divider << 5));
+}
+
+void draw_timing(const scn2674_t &a)
+{
+    const int h = 2 * (a.equalizing_constant + 2 * a.hsync_width);
+    const int active = a.rows_per_screen * a.scanlines_per_field_row;
+    const int v = active + a.vfront_porch + a.vsync_width + a.vback_porch;
+    const double cclk = double(a.dot_clock_hz) / std::max(1, int(a.dots_per_character));
+    const double lines = v + (a.interlace_enabled ? 0.5 : 0.0);
+    ImGui::Text("Active   %u x %u cells    %d dots x %d lines per field",
+                a.chars_per_row, a.rows_per_screen, a.chars_per_row * a.dots_per_character, active);
+    ImGui::Text("Free running   %d CCLK x %.1f lines    %.3f kHz    %.2f Hz",
+                h, lines, cclk / h / 1000, cclk / h / lines);
+    if (a.hfront_porch < (a.use_row_table ? 4 : 3) || !a.hback_porch)
+        ImGui::TextColored({1, 0.72f, 0.25f, 1}, "Horizontal porch below the specified minimum");
 }
 
 } // namespace
 
-void panels::render_scn2674(partner &emu, bool *p_open)
+void panels::render_scn2674(partner &emu, avdc_editor &editor, bool paused, bool *p_open)
 {
     if (!ImGui::Begin("SCN2674 AVDC", p_open,
                       ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize))
@@ -27,7 +100,7 @@ void panels::render_scn2674(partner &emu, bool *p_open)
         return;
     }
 
-    const auto *gdp = dynamic_cast<const partner_gdp*>(&emu);
+    auto *gdp = dynamic_cast<partner_gdp*>(&emu);
     if (!gdp)
     {
         ImGui::TextUnformatted("Available for GDP machine only.");
@@ -37,6 +110,9 @@ void panels::render_scn2674(partner &emu, bool *p_open)
 
     const scn2674_t &avdc = gdp->get_avdc();
 
+    draw_editor(*gdp, editor, paused);
+    ImGui::SeparatorText("Programmed timing");
+    draw_timing(avdc);
     ImGui::Text("Mode: display=%s gfx=%s cursor=%s rowtbl=%s",
                 avdc.display_enabled ? "ON" : "OFF",
                 avdc.gfx_enabled ? "ON" : "OFF",
@@ -105,13 +181,11 @@ void panels::render_scn2674(partner &emu, bool *p_open)
                 avdc.display_buffer_last_addr & 0x3FFFu,
                 avdc.glyph_rom_loaded ? "loaded" : "none");
 
-    ImGui::Separator();
-    ImGui::TextUnformatted("IR (0x0..0xE):");
-    draw_ir_row(avdc, 0x0, 8);
-    draw_ir_row(avdc, 0x8, 7);
+    if (!ImGui::CollapsingHeader("Row table preview")) {
+        ImGui::End();
+        return;
+    }
 
-    // Row table and VRAM content for last 4 rows (setup rows area).
-    ImGui::Separator();
     const int rows = (int)avdc.rows_per_screen;
     const int cols = (int)avdc.chars_per_row;
     const uint16_t rowtbl = avdc.start2_addr_start & 0x3FFFu;

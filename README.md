@@ -222,6 +222,36 @@ monitor effects, saved as PNG. The dialog suggests a time-stamped name in a
 `screenshots` folder in the folder the emulator was started from; Cancel
 discards the picture.
 
+### Monitor colours and effects
+
+Under **Devices → Monitor**, choose green, orange or black and white in
+either **Flat** or **CRT** mode. All three CRT colours use the same
+Cool Retro Term-inspired effect. **LCD (Flat)** uses dark ink on a light
+background. All flat modes bypass the CRT shader and persistence.
+Brightness and contrast work in every mode.
+
+### Partner G monitor and video timing
+
+Open **Devices → Monitor** to move or resize the combined text and graphics
+picture. Reduce **Horizontal size** to reveal overscan. **Reset geometry**
+returns the picture to its original position and size while keeping your
+phosphor and brightness settings. Save the geometry with the machine
+configuration.
+
+Open **View → SCN2674 AVDC** to experiment with text timing independently.
+Choose **Capture settings**, enter a hex byte in IR00–IR14 and press **Enter**,
+or use the **−** and **+** buttons. Hover over a byte for its meaning and
+captured value. If paused, resume to see the next fields.
+
+For a quick test in 132-column row-table mode, change IR02 from `BF` to
+`BE`. Text moves 32 pixels left while the graphics stay in place. Choose
+**Restore** to reapply the captured registers, dot clock and cell width.
+These are live hardware edits. Guest software can overwrite them, and
+changing the column count does not rearrange the guest's text memory.
+See [porch experiments](docs/notes/patterns/GDP-AVDC-CMAC-TIMING.md#monitor-scanout-and-porch-experiments)
+or browse the [AVDC and GDP test screens](docs/screenshots/README.md) with
+register settings and an offline comparison viewer.
+
 ### Dark red screen background
 
 On the Partner G, a dark red background instead of black means that the running

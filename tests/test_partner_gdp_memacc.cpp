@@ -680,9 +680,8 @@ static bool test_80_column_dot_rasterization()
     }
     emu.write_port(0x32, 0x64);
 
-    // A reverse-video cursor covers all nine DCLKs. Each maps to a disjoint
-    // span, giving one contiguous block of 13.5 pixels (13 or 14 whole
-    // pixels, by phase) at the 16-to-24 MHz ratio.
+    // A reverse-video cursor covers nine DCLKs, a contiguous block of
+    // 13.5 output pixels including the half-covered edge.
     avdc.vram[0] = 0x20u;
     avdc.attr_vram[0] = 0u;
     avdc.cursor_addr = 0u;
@@ -703,7 +702,8 @@ static bool test_80_column_dot_rasterization()
             lit++;
         }
     }
-    if (lit != last - first + 1 || lit < 13 || lit > 14) {
+    if (lit != 14 || lit != last - first + 1 ||
+        cursor_pixels[first] + cursor_pixels[last] != 168 + 84) {
         std::printf("test_partner_gdp_memacc: FAIL 80-column cursor has gaps (lit=%d span=%d)\n",
                     lit, last >= first ? last - first + 1 : 0);
         return false;
@@ -1248,43 +1248,252 @@ static void configure_beam(partner_gdp_test_shim &emu, bool wide)
     for (int y = 0; y < 512; ++y) ef.fb[0][128 * y] = 1;
 }
 
-static bool test_interlaced_text(bool wide, bool graphics512)
+static bool test_live_udg_stretch(uint8_t pio_b, int dots, int origin)
+{
+    const bool wide = (pio_b & 0x80) != 0;
+    partner_gdp_test_shim emu;
+    configure_beam(emu, wide);
+    if (!advance_fields(emu, 3)) return false;
+
+    // Column 10 already contains ROM 21h, a one-dot vertical stroke.
+    // Write the same code and its high-bit alias as RAM glyphs in columns
+    // 12 and 14. Exercise the display pointer and the live CMAC together.
+    constexpr uint16_t slot = 0x2210;
+    constexpr uint8_t glyph[16] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x09, 0x11,
+                                   0x55, 0x49, 0x90, 0x01};
+    for (int i = 0; i < 16; ++i)
+        if (!avdc_write_at_pointer_like_hardware(emu, slot + i, glyph[i], 0))
+            return false;
+    if (!avdc_write_at_pointer_like_hardware(emu, 0x100 + 12, 0x21, 0x04) ||
+        !avdc_write_at_pointer_like_hardware(emu, 0x100 + 14, 0xA1, 0x14))
+        return false;
+
+    // Only the nine-dot divider emits the last bit. The arrow's 49h row
+    // should be symmetric with eight dots at either clock frequency.
+    const char *rows[] = {
+        "110000001", "011000000", "111000001", "001100000", "111100001",
+        "110110001", "110011001", "111111111", "110110111", "000011011", "110000001"
+    };
+    const int pair_width = dots * (wide ? 2 : 3);
+    const int rom = origin + 5 * pair_width;
+    display frame;
+    for (int pass = 0; pass < 3; ++pass) {
+        const bool stretch = pass == 1;
+        emu.write_port(0x32, pio_b | stretch);
+        if (pass == 2) {
+            // Redefine one scan without rewriting either screen cell.
+            if (!avdc_write_at_pointer_like_hardware(emu, slot, 0x11, 0)) return false;
+            rows[0] = "110011001";
+        }
+        if (!advance_fields(emu, 3)) return false;
+        const auto &a = emu.get_avdc();
+        if (a.chars_per_row != (wide ? 132 : 80) || a.dots_per_character != dots ||
+            a.dot_clock_hz != (wide ? 24000000u : 16000000u)) {
+            std::printf("FAIL UDG clock or character width at PIO B %02X\n", pio_b | stretch);
+            return false;
+        }
+        emu.render_to(frame);
+        for (int y = 0; y < 22; ++y) {
+            const auto *line = frame.data() + (26 + y) * display::FB_W + rom;
+            // Sample fully covered pixels even at 1.5 output pixels per dot.
+            // Also check the first dot of the following blank cell.
+            for (int dot = 0; dot <= dots; ++dot) {
+                const int x = wide ? dot : (3 * dot + 1) / 2;
+                const bool lit = dot < dots && rows[y / 2][dot] == '1';
+                if (line[x] != (dot <= int(stretch) ? 168 : 0) ||
+                    line[pair_width + x] != (lit ? 168 : 0) ||
+                    line[2 * pair_width + x] != (lit ? 232 : 0)) {
+                    std::printf("FAIL live UDG PIO B %02X, pass %d, line %d, dot %d "
+                                "ROM=%u RAM=%u alias=%u\n", pio_b | stretch, pass, y, dot,
+                                line[x], line[pair_width + x], line[2 * pair_width + x]);
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+static bool test_udg_arrow_alignment()
+{
+    partner_gdp_test_shim emu;
+    configure_beam(emu, false);
+    auto &a = emu.mutable_avdc();
+    // The up and down arrows in the eight-dot UDG card. Each 16 MHz
+    // dot spans 1.5 output pixels, including the edges of the dark shaft.
+    constexpr uint8_t down[] = {0x08, 0x08, 0x08, 0x49, 0x2A, 0x1C, 0x08};
+    for (int i = 0; i < 7; ++i) {
+        a.vram[0x2331 + i] = down[i];
+        a.vram[0x2311 + i] = down[6 - i];
+    }
+    for (int col = 0; col < 4; ++col) {
+        a.vram[0x100 + 10 + col] = col % 2 ? 0x33 : 0x31;
+        a.attr_vram[0x100 + 10 + col] = col < 2 ? 0x04 : 0x24;
+    }
+    display frame;
+    for (int pio : {0x44, 0x45}) {
+        emu.write_port(0x32, pio);
+        if (!advance_fields(emu, 3)) return false;
+        emu.render_to(frame);
+        constexpr int x = -39 + 10 * 12;
+        for (int y = 0; y < 14; ++y) {
+            const auto *line = frame.data() + (28 + y) * display::FB_W + x;
+            const auto *flipped = frame.data() + (28 + 13 - y) * display::FB_W + x;
+            for (int i = 0; i < 12; ++i) {
+                const int light = line[12 + i], inverse = line[36 + i];
+                if (light != line[12 + 11 - i] || inverse != line[36 + 11 - i] ||
+                    light != flipped[i] || inverse != flipped[24 + i] ||
+                    light * 88 + inverse * 168 != 168 * 88) {
+                    std::printf("FAIL UDG arrow PIO B %02X at (%d,%d): normal=%d reverse=%d\n",
+                                pio, i, y, light, inverse);
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+static bool test_monitor_geometry()
+{
+    partner_gdp_test_shim emu;
+    configure_beam(emu, true);
+    auto &a = emu.mutable_avdc();
+    // Reverse video over the leftmost EF pixel. Also set one reserved
+    // attribute bit, which must keep the CRT background warning active.
+    for (int row = 0; row < 26; ++row)
+        a.attr_vram[0x100 + row * 132] = 0x60;
+    if (!advance_fields(emu, 3)) return false;
+    display frame;
+    emu.render_to(frame);
+    const auto dot = [&](int x, int y) { return frame.data()[y * display::FB_W + x]; };
+    const std::vector<uint8_t> original(frame.data(), frame.data() + display::FB_W * display::FB_H);
+    const auto ticks = emu.get_tick_count();
+    if (!frame.background_warning() || dot(17, 56) != 232 || dot(18, 56) != 88) {
+        std::puts("FAIL geometry test needs mixed EF and reverse video");
+        return false;
+    }
+    frame.set_monitor_geometry({16, -8, 100, 100});
+    emu.render_to(frame);
+    for (int y = 0; y < display::FB_H; ++y) {
+        for (int x = 0; x < display::FB_W; ++x) {
+            const int expected = (x >= 16 && y + 8 < display::FB_H)
+                ? original[(y + 8) * display::FB_W + x - 16] : 0;
+            if (dot(x, y) != expected) {
+                std::printf("FAIL shifted DAC value at %d,%d\n", x, y);
+                return false;
+            }
+        }
+    }
+    if (!frame.background_warning() || emu.get_tick_count() != ticks ||
+        emu.get_graphics_window().x != 17 || emu.get_graphics_window().y != 56) return false;
+
+    frame.reset_monitor_tuning();
+    emu.render_to(frame);
+    if (!std::equal(original.begin(), original.end(), frame.data())) return false;
+
+    // 140 columns, x=-15..1104. Leave only the two outer cells lit.
+    // A zoom applied after clipping would lose both.
+    std::memset(emu.mutable_ef9367().fb, 0, sizeof(emu.mutable_ef9367().fb));
+    std::memset(a.attr_vram, 0, sizeof(a.attr_vram));
+    std::memset(a.glyph_rom[0x21], 0xFF, 11);
+    emu.write_port(0x39, 0x1B); // guest has selected IR11
+    emu.debug_write_avdc_ir(2, 0xBE);
+    emu.debug_write_avdc_ir(5, 139);
+    if (a.ir_ptr != 11 || a.hback_porch != 23 || a.chars_per_row != 140) return false;
+    for (int row = 0; row < 26; ++row) {
+        const int addr = 0x100 + row * 140;
+        a.vram[2 * row] = addr & 255;
+        a.vram[2 * row + 1] = addr >> 8;
+        std::memset(a.vram + addr, ' ', 140);
+        a.vram[addr] = a.vram[addr + 139] = 0x21;
+    }
+    if (!advance_fields(emu, 3)) return false;
+    emu.render_to(frame);
+    if (frame_pixels(frame) || frame.background_warning()) return false;
+    frame.set_monitor_geometry({0, 0, 90, 90});
+    emu.render_to(frame);
+    if (!dot(44, 60) || !dot(1045, 560) || dot(44, 30) || dot(1045, 580)) {
+        std::puts("FAIL geometry did not recover both overscan columns");
+        return false;
+    }
+    return true;
+}
+
+static bool test_interlaced_text(bool wide, bool graphics512, int scans)
 {
     partner_gdp_test_shim emu;
     configure_beam(emu, wide);
     if (!graphics512) emu.write_port(0x30, 0);
-    display frame;
+    if (scans == 12) {
+        write_ir(emu, 0, 0xD8); // 12 scans per character
+        write_ir(emu, 4, 0x97); // 24 rows
+        write_ir(emu, 3, 0x04); // keep the same field period
+    }
+    auto &a = emu.mutable_avdc();
+    const int top = scans == 12 ? 22 : 26;
     const int x = wide ? 97 : 135;
-    const auto ir1 = emu.get_avdc().ir[1];
+    // A full-height UDG on rows 1 and 16. The latter must leave the
+    // aperture in interlace. A separate single stroke checks glyph pitch.
+    for (int row = 0; row < a.rows_per_screen; ++row) {
+        const int addr = 0x100 + row * a.chars_per_row + 10;
+        a.vram[addr] = row == 1 || row == 16 ? 1 : 0;
+        a.attr_vram[addr] = 0x04;
+    }
+    std::memset(a.vram + 0x2000, 0, 32);
+    std::memset(a.vram + 0x2010, 1, scans);
+    a.vram[0x2013] |= 0x10;
+    a.vram[0x100 + 12] = 1;
+    a.attr_vram[0x100 + 12] = 0x04;
+    const int marker = x + (wide ? 16 : 27);
+    const int stroke = x + (wide ? 4 : 6);
+    display frame;
+    const auto ir1 = a.ir[1];
     if (!advance_fields(emu, 3)) return false;
     write_ir(emu, 1, ir1 | 0x80);
     int last = -1;
     for (int field = 0; field < 3; ++field) {
         if (!advance_fields(emu, field ? 1 : 3)) return false;
         emu.render_to(frame);
-        int parity[2] = {};
+        // Measure row zero independently. The relative field phases of
+        // the two chips can move it by one field line plus the parity bit.
+        int origin = top;
+        while (origin <= top + 3 && !frame.data()[origin * display::FB_W + marker])
+            ++origin;
+        if (origin > top + 3) {
+            std::puts("FAIL interlace moved the first text row outside the porch");
+            return false;
+        }
+        const int start = origin + 4 * scans;
+        const int parity = origin & 1;
+        if (parity == last) {
+            std::puts("FAIL interlaced text did not switch parity");
+            return false;
+        }
+        last = parity;
         for (int y = 0; y < display::FB_H; ++y) {
             const auto *line = frame.data() + display::FB_W * y;
-            if (line[x]) ++parity[y & 1];
-            if (y >= 56 && y < 568 && !line[17]) {
-                std::puts("FAIL text interlace blanked a graphics scan line");
+            const int offset = y - start;
+            const bool lit = (y & 1) == parity && offset >= 0 && offset < 4 * scans;
+            if (bool(line[x]) != lit || bool(line[stroke]) != (lit && offset / 4 == 3)) {
+                std::printf("FAIL interlace %d columns, %d scans, %d graphics lines at y=%d "
+                            "parity=%d cell=%d stroke=%d\n", wide ? 132 : 80, scans,
+                            graphics512 ? 512 : 256, y, parity, line[x], line[stroke]);
+                return false;
+            }
+            if (bool(line[17]) != (y >= 56 && y < 568)) {
+                std::puts("FAIL text interlace changed a graphics scan line");
                 return false;
             }
         }
-        const int lit = parity[1] != 0;
-        if (parity[lit] != 286 || parity[1 - lit] || last == lit) {
-            std::printf("FAIL interlace %d columns, %d graphics lines: even=%d odd=%d\n",
-                        wide ? 132 : 80, graphics512 ? 512 : 256, parity[0], parity[1]);
-            return false;
-        }
-        last = lit;
     }
     write_ir(emu, 1, ir1);
     if (!advance_fields(emu, 3)) return false;
     emu.render_to(frame);
-    for (int y = 26; y < 598; ++y) {
-        if (!frame.data()[display::FB_W * y + x]) {
-            std::puts("FAIL interlace persisted after clearing IR1 bit 7");
+    for (int y = 0; y < display::FB_H; ++y) {
+        const int row = (y - top) / (2 * scans);
+        if (bool(frame.data()[display::FB_W * y + x]) != (row == 1 || row == 16)) {
+            std::puts("FAIL clearing IR1 bit 7 did not restore text row spacing");
             return false;
         }
     }
@@ -1565,9 +1774,15 @@ static bool test_scanout_sync_and_clipping()
 
 int main()
 {
+    if (!test_udg_arrow_alignment()) return 1;
+    // Keep the original AVDC porches while changing only the CMAC divider.
+    if (!test_live_udg_stretch(0x64, 9, 0) || !test_live_udg_stretch(0x44, 8, -39) ||
+        !test_live_udg_stretch(0xC4, 8, 17)) return 1;
     for (bool wide : {false, true})
         for (bool graphics512 : {false, true})
-            if (!test_interlaced_text(wide, graphics512)) return 1;
+            for (int scans : {11, 12})
+                if (!test_interlaced_text(wide, graphics512, scans)) return 1;
+    if (!test_monitor_geometry()) return 1;
     if (!test_live_split_screen() || !test_scrolled_table_rows() ||
         !test_row_buffer_scanout()) return 1;
     if (!test_common_monitor_timebase() || !test_graphics_without_text_clock() ||

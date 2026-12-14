@@ -214,16 +214,6 @@ struct partner_gdp::scanout {
         sync = vsync = false;
     }
 
-    static gdp_monitor::palette tint(uint8_t ctl) {
-        gdp_monitor::palette p;
-        if (ctl & 4) p.bg = ctl & 16 ? 0.18f : 0.0f;
-        else {
-            p.g = ctl & 16 ? 0.92f : 0.12f;
-            p.b = ctl & 8 ? 0.92f : 0.12f;
-        }
-        return p;
-    }
-
     static uint16_t row_entry(const scn2674_t &a, int row) {
         const int p = (a.start2_addr_start + 2 * row) & 0x3FFF;
         return a.vram[p] | (a.vram[(p + 1) & 0x3FFF] << 8);
@@ -259,13 +249,17 @@ struct partner_gdp::scanout {
     // Sample the character ROM or writable glyph RAM now. A CPU write after
     // this CCLK must not change a dot already in the CMAC pipeline.
     static gdp_monitor::video fetch_cell(const scn2674_t &a, uint8_t ctl,
-                                         uint8_t ch, uint8_t attr, int scan, int line,
+                                         uint8_t ch, uint8_t attr, int raster_line, int scan, int line,
                                          uint8_t mode, bool cursor, bool &previous_dot) {
         gdp_monitor::video v;
         // IC26 latches LA0..3, so both fields use the same glyph rows.
         // Approximate the observed CRT persistence with one field of text.
         v.single_field = a.interlace_enabled && !a.interlace_sync_and_video;
         v.odd = a.odd_field;
+        // Carry the active line through the CMAC delay. Scroll, splits and
+        // double-height characters can all change LA independently of it.
+        if (v.single_field && !a.gfx_enabled)
+            v.interlaced_text_line = int16_t(raster_line);
         v.warning = (ctl & 4) && (attr & 0xC0);
         const int width = avdc_dots_per_character(ctl);
         const int scale = dot_width(ctl) * (mode ? 2 : 1);
@@ -335,7 +329,7 @@ struct partner_gdp::scanout {
         const bool buffered = a.buffer_mode == SCN2674_ROW_BUFFER;
         const uint8_t ch = buffered ? a.row_chars[col] : a.vram[a.memory_addr];
         const uint8_t attr = buffered ? a.row_attrs[col] : a.attr_vram[a.memory_addr];
-        return fetch_cell(a, ctl, ch, attr, a.current_scan, a.current_line_address,
+        return fetch_cell(a, ctl, ch, attr, a.raster_line, a.current_scan, a.current_line_address,
                           a.current_double_mode, pins & SCN2674_CURSOR, carry);
     }
 
@@ -358,7 +352,7 @@ struct partner_gdp::scanout {
         }
         if (sync != vsync && time - sync_edge >= rc_delay) {
             vsync = sync;
-            if (vsync) monitor.vertical_sync(sync_edge, tint(ctl));
+            if (vsync) monitor.vertical_sync(sync_edge);
         }
 
         // IC67/69 shift one previously fetched word onto GVID. Only
@@ -417,7 +411,7 @@ struct partner_gdp::scanout {
     // Debugger inspection of a stopped, unclocked board (e.g. MCP set_port
     // immediately after reset). There is no completed field to present yet.
     void snapshot(const scn2674_t &a, const ef9367_t &ef, uint8_t ctl) {
-        monitor.begin_snapshot(tint(ctl));
+        monitor.begin_snapshot();
         if (!(ef.cr1 & 4)) {
             for (int i = 0; i < 512; ++i) {
                 const auto *p = ef.fb[ef.read_bank & 1] + ef9367_display_row(&ef, i) * 128;
@@ -442,7 +436,7 @@ struct partner_gdp::scanout {
                     addr == a.cursor_addr && pos.scan >= a.cursor_first_line &&
                     pos.scan <= a.cursor_last_line;
                 const auto sample = fetch_cell(a, ctl, a.vram[addr], a.attr_vram[addr],
-                    pos.scan, glyph, view.mode, cursor, last);
+                    line, pos.scan, glyph, view.mode, cursor, last);
                 const int y = top + line * 2;
                 if (!sample.single_field || !sample.odd)
                     monitor.snapshot_text(left + col * width, y, sample);
@@ -628,6 +622,16 @@ partner_gdp::graphics_window partner_gdp::get_graphics_window() const
     if (y == display::FB_H) y = (display::FB_H - height) / 2;
     return {std::clamp(x, 0, display::FB_W - width),
             std::clamp(y, 0, display::FB_H - height), width, height / step, step};
+}
+
+void partner_gdp::debug_write_avdc_ir(uint8_t index, uint8_t value)
+{
+    if (index > 14) return;
+    // An edit may land between two writes in a guest initialization loop.
+    const uint8_t saved = avdc_.ir_ptr;
+    io_write(0x39, 0x10 | index);
+    io_write(0x38, value);
+    if (avdc_.ir_ptr != saved) io_write(0x39, 0x10 | saved);
 }
 
 void partner_gdp::render_to(display &disp)

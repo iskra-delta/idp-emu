@@ -59,6 +59,7 @@ int main()
     cfg.cmos_file = "machine.cmos";
     cfg.monitor.type = monitor_type::bw_crt;
     cfg.monitor.brightness = 1.35f;
+    cfg.monitor.geometry = {-16, 12, 93.5f, 104};
     cfg.sio[1].kind = partner::sio_device_kind::none;
     cfg.sio[2].kind = partner::sio_device_kind::tcp_bridge;
     cfg.sio[2].tcp_data_port = 7611;
@@ -90,6 +91,7 @@ int main()
         roundtrip.floppies[1].type != cfg.floppies[1].type ||
         roundtrip.hard_disk.type != cfg.hard_disk.type ||
         roundtrip.monitor.type != cfg.monitor.type ||
+        roundtrip.monitor.geometry != cfg.monitor.geometry ||
         roundtrip.sio[2].tcp_data_port != 7611 ||
         roundtrip.sio[2].tcp_require_rts ||
         roundtrip.pio[0].kind != partner::pio_device_kind::covox ||
@@ -107,6 +109,18 @@ int main()
         roundtrip.partner_cpm_cmos.autorepeat)
         return fail("JSON round trip changed configuration fields");
 
+    for (auto type : {monitor_type::flat, monitor_type::orange_flat, monitor_type::bw_flat,
+                      monitor_type::lcd, monitor_type::green_crt, monitor_type::orange_crt,
+                      monitor_type::bw_crt}) {
+        auto preset = cfg;
+        preset.monitor.type = type;
+        if (!save_machine_configuration(json_path, preset, error) ||
+            !load_machine_configuration(json_path, roundtrip, error))
+            return fail(error.c_str());
+        if (roundtrip.monitor.type != type)
+            return fail("monitor preset changed on save and load");
+    }
+
     const fs::path partial_path = scratch / "partial.json";
     {
         std::ofstream output(partial_path);
@@ -116,11 +130,16 @@ int main()
     if (!load_machine_configuration(partial_path, partial, error))
         return fail(error.c_str());
     if (partial.monitor.type != monitor_type::lcd ||
+        partial.monitor.geometry != cfg.monitor.geometry ||
         partial.model != cfg.model || partial.rom != cfg.rom ||
         partial.sio[2].tcp_data_port != cfg.sio[2].tcp_data_port)
         return fail("missing JSON fields did not retain current values");
 
     machine_configuration invalid = default_machine_configuration();
+    invalid.monitor.geometry.horizontal_size = 0;
+    if (validate_machine_configuration(invalid, error))
+        return fail("zero monitor width was accepted");
+    invalid.monitor.geometry = {};
     invalid.sio[2].kind = partner::sio_device_kind::internal_squid;
     if (validate_machine_configuration(invalid, error))
         return fail("duplicate internal Squid configuration was accepted");

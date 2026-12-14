@@ -432,11 +432,7 @@ void vt52_terminal::render_to(display &disp) const
     constexpr uint8_t MONO_BLACK = 0;
     constexpr uint8_t MONO_STD = 168;
     constexpr uint8_t MONO_HI = 232;
-    const auto mode = disp.get_phosphor_type();
-    const bool curved =
-        (mode == display::phosphor_type::green) ||
-        (mode == display::phosphor_type::orange) ||
-        (mode == display::phosphor_type::retro_cool);
+    const bool curved = disp.crt_active();
     const int margin_x = curved ? 24 : 0;
     const int margin_y = curved ? 12 : 0;
 

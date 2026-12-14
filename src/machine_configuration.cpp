@@ -59,7 +59,8 @@ const std::map<std::string, hard_disk_type> hard_disk_names{
     {"st412", hard_disk_type::st412}, {"st225", hard_disk_type::st225}
 };
 const std::map<std::string, monitor_type> monitor_names{
-    {"flat", monitor_type::flat}, {"green_crt", monitor_type::green_crt},
+    {"flat", monitor_type::flat}, {"orange_flat", monitor_type::orange_flat},
+    {"bw_flat", monitor_type::bw_flat}, {"green_crt", monitor_type::green_crt},
     {"orange_crt", monitor_type::orange_crt}, {"bw_crt", monitor_type::bw_crt},
     {"lcd", monitor_type::lcd}
 };
@@ -298,6 +299,10 @@ bool validate_machine_configuration(const machine_configuration &cfg,
             return false;
         }
     }
+    if (!cfg.monitor.geometry.valid()) {
+        error = "monitor position must be within half the aperture and size within 50 to 150 percent";
+        return false;
+    }
     const auto valid_tuning = [](float value) { return std::isfinite(value); };
     if (!valid_tuning(cfg.monitor.brightness) || !valid_tuning(cfg.monitor.contrast) ||
         !valid_tuning(cfg.monitor.bloom) || !valid_tuning(cfg.monitor.scanline_strength) ||
@@ -446,6 +451,10 @@ bool load_machine_configuration(const std::filesystem::path &path,
                 !read_float(*monitor, "scanline_strength", cfg.monitor.scanline_strength, "monitor.scanline_strength", error) ||
                 !read_float(*monitor, "mask_strength", cfg.monitor.mask_strength, "monitor.mask_strength", error) ||
                 !read_float(*monitor, "vignette", cfg.monitor.vignette, "monitor.vignette", error) ||
+                !read_float(*monitor, "horizontal_position", cfg.monitor.geometry.horizontal_position, "monitor.horizontal_position", error) ||
+                !read_float(*monitor, "vertical_position", cfg.monitor.geometry.vertical_position, "monitor.vertical_position", error) ||
+                !read_float(*monitor, "horizontal_size", cfg.monitor.geometry.horizontal_size, "monitor.horizontal_size", error) ||
+                !read_float(*monitor, "vertical_size", cfg.monitor.geometry.vertical_size, "monitor.vertical_size", error) ||
                 !read_float(*monitor, "persistence", cfg.monitor.persistence, "monitor.persistence", error)) return false;
         }
 
@@ -505,6 +514,10 @@ bool save_machine_configuration(const std::filesystem::path &path,
                 {"brightness", cfg.monitor.brightness}, {"contrast", cfg.monitor.contrast},
                 {"bloom", cfg.monitor.bloom}, {"scanline_strength", cfg.monitor.scanline_strength},
                 {"mask_strength", cfg.monitor.mask_strength}, {"vignette", cfg.monitor.vignette},
+                {"horizontal_position", cfg.monitor.geometry.horizontal_position},
+                {"vertical_position", cfg.monitor.geometry.vertical_position},
+                {"horizontal_size", cfg.monitor.geometry.horizontal_size},
+                {"vertical_size", cfg.monitor.geometry.vertical_size},
                 {"persistence", cfg.monitor.persistence}
             }},
             {"sio", {{"2", write_sio(cfg.sio[1])}, {"3", write_sio(cfg.sio[2])},

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "partner.hpp"
+#include "monitor_geometry.hpp"
+#include "monitor_type.hpp"
 #include "terminal/terminal_factory.hpp"
 
 #include <array>
@@ -30,14 +32,6 @@ enum class hard_disk_type : uint8_t {
     st506 = 1,
     st412 = 2,
     st225 = 3
-};
-
-enum class monitor_type : uint8_t {
-    flat,
-    green_crt,
-    orange_crt,
-    bw_crt,
-    lcd
 };
 
 enum class partner_terminal_type : uint8_t {
@@ -82,6 +76,7 @@ struct monitor_configuration {
     float mask_strength = 1.0f;
     float vignette = 1.0f;
     float persistence = 0.78f;
+    monitor_geometry geometry;
 };
 
 struct partner_cpm_cmos_configuration {

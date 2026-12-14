@@ -2,6 +2,7 @@
 #include "display.hpp"
 #include "file_dialog.hpp"
 #include "panel_display.hpp"
+#include "panel_scn2674.hpp"
 #include "screen_recorder.hpp"
 #include "keyboard_autorepeat.hpp"
 #include "terminal_keymap.hpp"
@@ -115,6 +116,7 @@ private:
     bool show_xebec_ = false;
     bool show_rtc_ = false;
     bool show_scn2674_ = false;
+    panels::avdc_editor avdc_editor_;
     bool show_ef9367_ = false;
     bool show_keyboard_ = false;
     bool show_devices_ = false;

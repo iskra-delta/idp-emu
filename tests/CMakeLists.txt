@@ -90,6 +90,16 @@ target_link_libraries(test_vt52_terminal PRIVATE SDL2::SDL2 OpenGL::GL)
 
 add_test(NAME vt52_terminal_unit COMMAND test_vt52_terminal)
 
+add_executable(test_monitor_modes test_monitor_modes.cpp ../src/gui/display.cpp)
+target_include_directories(test_monitor_modes PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/lib/chipsex/thomson)
+target_link_libraries(test_monitor_modes PRIVATE SDL2::SDL2 OpenGL::GL)
+foreach(disabled IN ITEMS 0 1)
+    add_test(NAME monitor_no_shader_${disabled} COMMAND test_monitor_modes)
+    set_tests_properties(monitor_no_shader_${disabled} PROPERTIES
+        ENVIRONMENT "SDL_VIDEODRIVER=offscreen;IDP_EMU_NO_SHADER=${disabled}"
+        SKIP_RETURN_CODE 77)
+endforeach()
+
 add_executable(test_partner_crt_terminal
     test_partner_crt_terminal.cpp
     ../src/chips_impl.cpp

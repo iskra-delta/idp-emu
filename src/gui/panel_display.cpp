@@ -116,13 +116,7 @@ void panels::render_display(display &disp, display_viewport_info *out_info)
     // remains unaffected by the shader pass. Curved only for the analog CRT
     // modes; flat and LCD get a plain rectangle.
     ImDrawList *dl = ImGui::GetWindowDrawList();
-    const auto monitor_mode = disp.get_phosphor_type();
-    const bool crt_curved =
-        (monitor_mode == display::phosphor_type::green) ||
-        (monitor_mode == display::phosphor_type::orange) ||
-        (monitor_mode == display::phosphor_type::color) ||
-        (monitor_mode == display::phosphor_type::retro_cool);
-    add_curved_monitor_outline(dl, image_pos, image_end, crt_curved, chrome_theme().close_hover_bg);
+    add_curved_monitor_outline(dl, image_pos, image_end, disp.crt_active(), chrome_theme().close_hover_bg);
 
     if (out_info)
     {
